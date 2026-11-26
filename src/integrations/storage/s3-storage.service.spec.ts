@@ -184,7 +184,7 @@ describe('S3StorageService', () => {
   });
 
   describe('generatePresignedDownloadUrl', () => {
-    it('should generate valid AWS SigV4 presigned GET URL with 1800s default TTL', async () => {
+    it('should generate valid AWS SigV4 presigned GET URL with configured signedUrlTtl (600s)', async () => {
       const objectKey = 'exports/products-shop-1-12345.xlsx';
       const result = await service.generatePresignedDownloadUrl(objectKey);
 
@@ -196,7 +196,8 @@ describe('S3StorageService', () => {
       expect(parsedUrl.pathname).toContain('/test-bucket/exports/products-shop-1-12345.xlsx');
       expect(parsedUrl.searchParams.get('X-Amz-Algorithm')).toBe('AWS4-HMAC-SHA256');
       expect(parsedUrl.searchParams.get('X-Amz-Credential')).toContain('test-key-id');
-      expect(parsedUrl.searchParams.get('X-Amz-Expires')).toBe('1800');
+      expect(parsedUrl.searchParams.get('X-Amz-Expires')).toBe('600');
+      expect(parsedUrl.searchParams.get('X-Amz-SignedHeaders')).toBe('host');
       expect(parsedUrl.searchParams.get('X-Amz-Signature')).toBeDefined();
       expect(parsedUrl.searchParams.get('X-Amz-Signature')?.length).toBe(64);
     });
@@ -211,6 +212,90 @@ describe('S3StorageService', () => {
       const expectedMax = after + 900 * 1000;
       expect(result.expiresAt.getTime()).toBeGreaterThanOrEqual(expectedMin);
       expect(result.expiresAt.getTime()).toBeLessThanOrEqual(expectedMax);
+      const parsedUrl = new URL(result.downloadUrl);
+      expect(parsedUrl.searchParams.get('X-Amz-Expires')).toBe('900');
+    });
+
+    it('should provide getPresignedGetUrl helper returning the downloadUrl string', async () => {
+      const objectKey = 'products/shop-1/item.webp';
+      const url = await service.getPresignedGetUrl(objectKey);
+      expect(url).toBeDefined();
+      const parsed = new URL(url);
+      expect(parsed.pathname).toBe('/test-bucket/products/shop-1/item.webp');
+      expect(parsed.searchParams.get('X-Amz-Expires')).toBe('600');
+      expect(parsed.searchParams.get('X-Amz-Signature')).toBeDefined();
+    });
+
+    it('should use external host and origin instead of Docker-internal minio:9000', async () => {
+      const dockerModule = await Test.createTestingModule({
+        providers: [
+          S3StorageService,
+          {
+            provide: ConfigService,
+            useValue: {
+              get: jest.fn(() => ({
+                ...mockConfig,
+                endpoint: 'http://minio:9000',
+              })),
+            },
+          },
+        ],
+      }).compile();
+
+      const dockerService = dockerModule.get<S3StorageService>(S3StorageService);
+      const result = await dockerService.generatePresignedDownloadUrl('images/test.jpg');
+
+      const parsedUrl = new URL(result.downloadUrl);
+      expect(parsedUrl.host).toBe('localhost:9000');
+      expect(parsedUrl.origin).toBe('http://localhost:9000');
+      expect(result.downloadUrl).not.toContain('minio:9000');
+      expect(parsedUrl.pathname).toBe('/test-bucket/images/test.jpg');
+    });
+
+    it('should not duplicate bucket path when publicEndpoint or publicBaseUrl contains bucket suffix', async () => {
+      const publicModule = await Test.createTestingModule({
+        providers: [
+          S3StorageService,
+          {
+            provide: ConfigService,
+            useValue: {
+              get: jest.fn(() => ({
+                ...mockConfig,
+                endpoint: 'http://minio:9000',
+                publicEndpoint: 'http://localhost:9000/test-bucket',
+                publicBaseUrl: 'http://localhost:9000/test-bucket',
+              })),
+            },
+          },
+        ],
+      }).compile();
+
+      const publicStorage = publicModule.get<S3StorageService>(S3StorageService);
+      const result = await publicStorage.generatePresignedDownloadUrl('products/cover.png');
+
+      const parsedUrl = new URL(result.downloadUrl);
+      expect(parsedUrl.pathname).toBe('/test-bucket/products/cover.png');
+      expect(parsedUrl.pathname).not.toContain('/test-bucket/test-bucket/');
+    });
+
+    it('should correctly format path-style URL and include correct Host in signed headers', async () => {
+      const objectKey = 'products/shop-xyz/item-123.jpg';
+      const result = await service.generatePresignedDownloadUrl(objectKey);
+
+      expect(result.downloadUrl.startsWith('http://localhost:9000/test-bucket/')).toBe(true);
+      const parsedUrl = new URL(result.downloadUrl);
+      expect(parsedUrl.searchParams.get('X-Amz-SignedHeaders')).toBe('host');
+    });
+
+    it('should verify signature date and expiration timestamp validity', async () => {
+      const nowMs = Date.now();
+      const result = await service.generatePresignedDownloadUrl('images/item.png', 600);
+      expect(result.expiresAt.getTime()).toBeGreaterThan(nowMs);
+      expect(result.expiresAt.getTime()).toBeLessThanOrEqual(nowMs + 600 * 1000 + 1000);
+
+      const parsedUrl = new URL(result.downloadUrl);
+      const amzDate = parsedUrl.searchParams.get('X-Amz-Date');
+      expect(amzDate).toMatch(/^\d{8}T\d{6}Z$/);
     });
   });
 

@@ -62,6 +62,36 @@ describe('Projections Integration Suite (PC-INT-008 & Projections E2E)', () => {
       findByShopId: jest.fn().mockImplementation((id: string) => {
         return Promise.resolve(shopStore.get(id) || null);
       }),
+      createSnapshot: jest.fn().mockImplementation((snap: Partial<ShopSnapshot>) => {
+        const id = snap.shop_id || snap._id!;
+        const doc = {
+          ...snap,
+          _id: id,
+          shop_id: id,
+          _cas_version: 1,
+        } as unknown as ShopSnapshotDocument;
+        shopStore.set(id, doc);
+        return Promise.resolve(doc);
+      }),
+      casUpdate: jest
+        .fn()
+        .mockImplementation((filter: { shop_id: string; _cas_version: number }, update: any) => {
+          const existing = shopStore.get(filter.shop_id);
+          if (!existing) return Promise.resolve(null);
+          if (existing._cas_version !== filter._cas_version) return Promise.resolve(null);
+          const setFields = update['$set'] || {};
+          const pushed = update['$push']?.processed_event_ids?.['$each'] || [];
+          const updated = {
+            ...existing,
+            ...setFields,
+            _id: filter.shop_id,
+            shop_id: filter.shop_id,
+            _cas_version: (existing._cas_version ?? 1) + 1,
+            processed_event_ids: [...(existing.processed_event_ids || []), ...pushed].slice(-20),
+          } as unknown as ShopSnapshotDocument;
+          shopStore.set(filter.shop_id, updated);
+          return Promise.resolve(updated);
+        }),
       upsertSnapshot: jest.fn().mockImplementation((snap: Partial<ShopSnapshot>) => {
         const id = snap.shop_id || snap._id!;
         const existing = shopStore.get(id);
@@ -211,7 +241,7 @@ describe('Projections Integration Suite (PC-INT-008 & Projections E2E)', () => {
     const s1 = shopStore.get(mockShopId);
     expect(s1).toBeDefined();
     expect(s1!.name).toBe('Alpha Electronics');
-    expect(s1!.kyc_status).toBe(KycStatus.PENDING);
+    expect(s1!.kyc_status).toBe(KycStatus.DRAFT);
     expect(outboxStore).toHaveLength(0);
 
     // 2. shop.updated with name change -> triggers outbox

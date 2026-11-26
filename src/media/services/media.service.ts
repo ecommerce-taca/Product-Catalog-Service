@@ -298,7 +298,7 @@ export class MediaService {
       });
     }
 
-    const publicUrl = this.storageService.getPublicUrl(media.object_key);
+    const eventUrl = media.object_key;
 
     // 5. Atomic transaction: if cover is true, unset other covers and mark READY, record outbox & audit
     await this.transactionRunner.execute(async (session) => {
@@ -334,7 +334,7 @@ export class MediaService {
             scope: media.scope,
             sku_id: media.sku_id,
             status: MediaStatus.READY,
-            url: publicUrl,
+            url: eventUrl,
           },
           occurred_at: new Date(),
           topic: 'product.events.v1',
@@ -373,10 +373,11 @@ export class MediaService {
       );
     });
 
+    const presignedUrl = await this.storageService.getPresignedGetUrl(media.object_key);
     return {
       media_id: media._id,
       status: MediaStatus.READY,
-      url: publicUrl,
+      url: presignedUrl,
     };
   }
 
@@ -406,7 +407,7 @@ export class MediaService {
     }
 
     const items = await this.mediaRepository.findByProductId(productId);
-    return items.map((item) => this.mapToItemDto(item));
+    return Promise.all(items.map((item) => this.mapToItemDto(item)));
   }
 
   /**
@@ -523,7 +524,8 @@ export class MediaService {
     return { success: true };
   }
 
-  private mapToItemDto(item: ProductMediaDocument): ProductMediaItemDto {
+  private async mapToItemDto(item: ProductMediaDocument): Promise<ProductMediaItemDto> {
+    const url = await this.storageService.getPresignedGetUrl(item.object_key);
     return {
       media_id: item._id,
       product_id: item.product_id,
@@ -536,7 +538,7 @@ export class MediaService {
       sort_order: item.sort_order,
       is_cover: item.is_cover,
       status: item.status,
-      url: this.storageService.getPublicUrl(item.object_key),
+      url,
       uploaded_by: item.uploaded_by,
       created_at: item.created_at,
       updated_at: item.updated_at,

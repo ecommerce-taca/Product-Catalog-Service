@@ -17,6 +17,10 @@ import { RatingSummaryConsumer } from './consumers/rating-summary.consumer';
 import { OutboxModule } from '../outbox/outbox.module';
 import { ProductModule } from '../product/product.module';
 import { KafkaModule } from '../integrations/kafka/kafka.module';
+import { ShopReconciliationClient } from './reconciliation/shop-reconciliation.client';
+import { SHOP_RECONCILIATION_CLIENT_PORT } from './reconciliation/shop-reconciliation.client.interface';
+import { ShopReconciliationService } from './reconciliation/shop-reconciliation.service';
+import { ShopReconciliationController } from './reconciliation/shop-reconciliation.controller';
 
 @Module({
   imports: [
@@ -28,6 +32,7 @@ import { KafkaModule } from '../integrations/kafka/kafka.module';
     forwardRef(() => ProductModule),
     KafkaModule,
   ],
+  controllers: [ShopReconciliationController],
   providers: [
     ShopSnapshotRepository,
     {
@@ -44,6 +49,12 @@ import { KafkaModule } from '../integrations/kafka/kafka.module';
     ShopProjectionConsumer,
     InventoryProjectionConsumer,
     RatingSummaryConsumer,
+    ShopReconciliationClient,
+    {
+      provide: SHOP_RECONCILIATION_CLIENT_PORT,
+      useClass: ShopReconciliationClient,
+    },
+    ShopReconciliationService,
   ],
   exports: [
     ShopSnapshotRepository,
@@ -55,6 +66,9 @@ import { KafkaModule } from '../integrations/kafka/kafka.module';
     ShopProjectionConsumer,
     InventoryProjectionConsumer,
     RatingSummaryConsumer,
+    ShopReconciliationClient,
+    SHOP_RECONCILIATION_CLIENT_PORT,
+    ShopReconciliationService,
   ],
 })
 export class ProjectionsModule {}

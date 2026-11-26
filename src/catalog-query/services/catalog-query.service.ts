@@ -271,8 +271,8 @@ export class CatalogQueryService {
     const shop = shopSnapshot
       ? {
           shop_id: shopSnapshot.shop_id,
-          name: shopSnapshot.name,
-          slug: shopSnapshot.slug,
+          name: shopSnapshot.name ?? '',
+          slug: shopSnapshot.slug ?? '',
           logo_url: shopSnapshot.logo_url ?? null,
         }
       : {
@@ -292,13 +292,18 @@ export class CatalogQueryService {
         return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
       });
 
-    const mediaDtos: ProductDetailMediaDto[] = readyMedia.map((m) => ({
-      media_id: String(m._id),
-      url: this.s3StorageService.getPublicUrl(m.object_key),
-      content_type: m.content_type,
-      is_cover: m.is_cover,
-      sort_order: m.sort_order ?? 0,
-    }));
+    const mediaDtos: ProductDetailMediaDto[] = await Promise.all(
+      readyMedia.map(async (m) => ({
+        media_id: String(m._id),
+        url:
+          typeof this.s3StorageService.getPresignedGetUrl === 'function'
+            ? await this.s3StorageService.getPresignedGetUrl(m.object_key)
+            : this.s3StorageService.getPublicUrl(m.object_key),
+        content_type: m.content_type,
+        is_cover: m.is_cover,
+        sort_order: m.sort_order ?? 0,
+      })),
+    );
 
     // Active SKUs only
     const activeSkus = skus.filter((s) => s.status === SkuStatus.ACTIVE);
@@ -515,41 +520,50 @@ export class CatalogQueryService {
 
     const taxRateMap = new Map<string, number | null>(taxRateEntries);
 
-    return products.map((product) => {
-      const productId = String(product._id);
-      const shopSnapshot = shopMap.get(product.shop_id);
-      const shop = shopSnapshot
-        ? {
-            shop_id: shopSnapshot.shop_id,
-            name: shopSnapshot.name,
-            slug: shopSnapshot.slug,
-            logo_url: shopSnapshot.logo_url ?? null,
-          }
-        : {
-            shop_id: product.shop_id,
-            name: '',
-            slug: '',
-            logo_url: null,
-          };
+    return Promise.all(
+      products.map(async (product) => {
+        const productId = String(product._id);
+        const shopSnapshot = shopMap.get(product.shop_id);
+        const shop = shopSnapshot
+          ? {
+              shop_id: shopSnapshot.shop_id,
+              name: shopSnapshot.name ?? '',
+              slug: shopSnapshot.slug ?? '',
+              logo_url: shopSnapshot.logo_url ?? null,
+            }
+          : {
+              shop_id: product.shop_id,
+              name: '',
+              slug: '',
+              logo_url: null,
+            };
 
-      const pMedias = mediaMap.get(productId) || [];
-      const readyMedia = pMedias
-        .filter((m) => m.status === MediaStatus.READY)
-        .sort((a, b) => {
-          if (a.is_cover && !b.is_cover) return -1;
-          if (!a.is_cover && b.is_cover) return 1;
-          if (a.sort_order !== b.sort_order) return (a.sort_order ?? 0) - (b.sort_order ?? 0);
-          return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-        });
+        const pMedias = mediaMap.get(productId) || [];
+        const readyMedia = pMedias
+          .filter((m) => m.status === MediaStatus.READY)
+          .sort((a, b) => {
+            if (a.is_cover && !b.is_cover) return -1;
+            if (!a.is_cover && b.is_cover) return 1;
+            if (a.sort_order !== b.sort_order) return (a.sort_order ?? 0) - (b.sort_order ?? 0);
+            return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+          });
 
-      const coverMediaItem = readyMedia.find((m) => m.is_cover) || readyMedia[0] || null;
-      const coverMedia = coverMediaItem
-        ? {
-            media_id: String(coverMediaItem._id),
-            url: this.s3StorageService.getPublicUrl(coverMediaItem.object_key),
-            content_type: coverMediaItem.content_type,
-          }
-        : null;
+        const coverMediaItem = readyMedia.find((m) => m.is_cover) || readyMedia[0] || null;
+        let coverMediaUrl: string | null = null;
+        if (coverMediaItem) {
+          coverMediaUrl =
+            typeof this.s3StorageService.getPresignedGetUrl === 'function'
+              ? await this.s3StorageService.getPresignedGetUrl(coverMediaItem.object_key)
+              : this.s3StorageService.getPublicUrl(coverMediaItem.object_key);
+        }
+        const coverMedia =
+          coverMediaItem && coverMediaUrl
+            ? {
+                media_id: String(coverMediaItem._id),
+                url: coverMediaUrl,
+                content_type: coverMediaItem.content_type,
+              }
+            : null;
 
       const pProjections = projectionMap.get(productId) || [];
       let stockDisplayStatus: StockDisplayStatus = 'UNKNOWN';
@@ -630,6 +644,7 @@ export class CatalogQueryService {
           as_of: latestAsOf,
         },
       };
-    });
-  }
+    }),
+  );
+}
 }

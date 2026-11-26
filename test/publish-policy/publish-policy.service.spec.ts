@@ -190,8 +190,12 @@ describe('PublishPolicyService', () => {
     ]);
     mockShopSnapshotRepository.findByShopId.mockResolvedValue({
       shop_id: shopScope,
+      name: 'Taca Official Store',
+      slug: 'taca-official-store',
       shop_status: ShopStatus.ACTIVE,
       kyc_status: KycStatus.APPROVED,
+      is_profile_complete: true,
+      kyc_conflict: false,
     });
     mockInventoryProjectionRepository.findByProductId.mockResolvedValue([
       {
@@ -427,13 +431,80 @@ describe('PublishPolicyService', () => {
       setupValidReadinessFixtures();
       mockShopSnapshotRepository.findByShopId.mockResolvedValue({
         shop_id: shopScope,
+        name: 'Taca Official Store',
+        slug: 'taca-official-store',
         shop_status: ShopStatus.SUSPENDED,
         kyc_status: KycStatus.APPROVED,
+        is_profile_complete: true,
+        kyc_conflict: false,
       });
 
       await expect(service.validatePublishReadiness(product, shopScope)).rejects.toMatchObject({
         response: { code: 'PRODUCT_SHOP_SUSPENDED' },
       });
+    });
+
+    it('should throw PRODUCT_KYC_CONFLICT if shop has kyc_conflict = true', async () => {
+      const product = createValidProductDoc();
+      setupValidReadinessFixtures();
+      mockShopSnapshotRepository.findByShopId.mockResolvedValue({
+        shop_id: shopScope,
+        name: 'Taca Official Store',
+        slug: 'taca-official-store',
+        shop_status: ShopStatus.ACTIVE,
+        kyc_status: KycStatus.APPROVED,
+        is_profile_complete: true,
+        kyc_conflict: true,
+      });
+
+      await expect(service.validatePublishReadiness(product, shopScope)).rejects.toMatchObject({
+        response: { code: 'PRODUCT_KYC_CONFLICT' },
+      });
+    });
+
+    it('should throw PRODUCT_SHOP_PROFILE_INCOMPLETE if shop is_profile_complete is false', async () => {
+      const product = createValidProductDoc();
+      setupValidReadinessFixtures();
+      mockShopSnapshotRepository.findByShopId.mockResolvedValue({
+        shop_id: shopScope,
+        name: null,
+        slug: null,
+        shop_status: ShopStatus.ACTIVE,
+        kyc_status: KycStatus.APPROVED,
+        is_profile_complete: false,
+        kyc_conflict: false,
+      });
+
+      await expect(service.validatePublishReadiness(product, shopScope)).rejects.toMatchObject({
+        response: { code: 'PRODUCT_SHOP_PROFILE_INCOMPLETE' },
+      });
+    });
+
+    it('should throw PRODUCT_SHOP_PROFILE_INCOMPLETE if shop is_profile_complete is missing/undefined', async () => {
+      const product = createValidProductDoc();
+      setupValidReadinessFixtures();
+      mockShopSnapshotRepository.findByShopId.mockResolvedValue({
+        shop_id: shopScope,
+        name: 'Taca Official Store',
+        slug: 'taca-official-store',
+        shop_status: ShopStatus.ACTIVE,
+        kyc_status: KycStatus.APPROVED,
+        kyc_conflict: false,
+      });
+
+      await expect(service.validatePublishReadiness(product, shopScope)).rejects.toMatchObject({
+        response: { code: 'PRODUCT_SHOP_PROFILE_INCOMPLETE' },
+      });
+    });
+
+    it('should successfully pass readiness validation when shop meets all conditions', async () => {
+      const product = createValidProductDoc();
+      setupValidReadinessFixtures();
+
+      const result = await service.validatePublishReadiness(product, shopScope);
+      expect(result.primaryCategory._id).toBe(categoryId);
+      expect(result.activeSkus.length).toBeGreaterThan(0);
+      expect(result.stockStatus).toBe(InventoryStockStatus.IN_STOCK);
     });
 
     it('should NOT block publish if stock = 0; should return OUT_OF_STOCK', async () => {
@@ -628,6 +699,63 @@ describe('PublishPolicyService', () => {
         }),
         expect.anything(),
       );
+    });
+
+    it('should abort and rollback transaction if atomicCasUpdate returns null or fails', async () => {
+      const product = createValidProductDoc({ version: BigInt(1) });
+      mockProductRepository.findById.mockResolvedValue(product);
+      setupValidReadinessFixtures();
+
+      mockProductRepository.atomicCasUpdate.mockResolvedValue(null);
+
+      await expect(
+        service.publish(actorUserId, shopScope, productId, { version: 1 }),
+      ).rejects.toMatchObject({
+        response: { code: 'PRODUCT_VERSION_CONFLICT' },
+      });
+
+      expect(mockOutboxRepository.saveEvent).not.toHaveBeenCalled();
+      expect(mockCatalogAuditRepository.record).not.toHaveBeenCalled();
+    });
+
+    it('should reject publish with PRODUCT_SHOP_PROFILE_INCOMPLETE if shop profile is incomplete', async () => {
+      const product = createValidProductDoc({ version: BigInt(1) });
+      mockProductRepository.findById.mockResolvedValue(product);
+      setupValidReadinessFixtures();
+      mockShopSnapshotRepository.findByShopId.mockResolvedValue({
+        shop_id: shopScope,
+        shop_status: ShopStatus.ACTIVE,
+        kyc_status: KycStatus.APPROVED,
+        is_profile_complete: false,
+        kyc_conflict: false,
+      });
+
+      await expect(
+        service.publish(actorUserId, shopScope, productId, { version: 1 }),
+      ).rejects.toMatchObject({
+        response: { code: 'PRODUCT_SHOP_PROFILE_INCOMPLETE' },
+      });
+    });
+
+    it('should reject publish with PRODUCT_KYC_CONFLICT if shop has kyc_conflict = true', async () => {
+      const product = createValidProductDoc({ version: BigInt(1) });
+      mockProductRepository.findById.mockResolvedValue(product);
+      setupValidReadinessFixtures();
+      mockShopSnapshotRepository.findByShopId.mockResolvedValue({
+        shop_id: shopScope,
+        name: 'Shop',
+        slug: 'shop',
+        shop_status: ShopStatus.ACTIVE,
+        kyc_status: KycStatus.APPROVED,
+        is_profile_complete: true,
+        kyc_conflict: true,
+      });
+
+      await expect(
+        service.publish(actorUserId, shopScope, productId, { version: 1 }),
+      ).rejects.toMatchObject({
+        response: { code: 'PRODUCT_KYC_CONFLICT' },
+      });
     });
   });
 

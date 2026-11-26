@@ -1,14 +1,19 @@
 import { ExecutionContext, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ActorContextGuard } from '../../src/common/guards/actor-context.guard';
+import { ConfigService } from '@nestjs/config';
 
 describe('ActorContextGuard', () => {
   let guard: ActorContextGuard;
   let reflector: Reflector;
+  const proxySecret = 'replace-with-a-random-local-development-secret';
 
   beforeEach(() => {
     reflector = new Reflector();
-    guard = new ActorContextGuard(reflector);
+    guard = new ActorContextGuard(
+      reflector,
+      new ConfigService({ ACTOR_CONTEXT_PROXY_SECRET: proxySecret }),
+    );
   });
 
   const createMockExecutionContext = (
@@ -16,6 +21,7 @@ describe('ActorContextGuard', () => {
     isPublic = false,
     requiredRoles?: string[],
     requiredPermissions?: string[],
+    trustedProxy = true,
   ): ExecutionContext => {
     jest.spyOn(reflector, 'getAllAndOverride').mockImplementation((key: unknown) => {
       if (key === 'isPublic') return isPublic;
@@ -25,7 +31,10 @@ describe('ActorContextGuard', () => {
     });
 
     const request = {
-      headers,
+      headers:
+        trustedProxy && !isPublic
+          ? { ...headers, 'x-taca-local-proxy-secret': proxySecret }
+          : headers,
       actor: undefined,
     };
 
@@ -51,6 +60,22 @@ describe('ActorContextGuard', () => {
       shopScope: undefined,
       isAuthenticated: false,
     });
+  });
+
+  it('should reject direct untrusted protected access with actor headers', () => {
+    const context = createMockExecutionContext(
+      {
+        'x-user-id': '01912f31-7a1b-7c12-9c55-8b1c34a6d921',
+        'x-user-roles': 'SELLER',
+        'x-user-shop-scope': '01912f31-7a1b-7c12-9c55-8b1c34a6d999',
+      },
+      false,
+      ['SELLER'],
+      undefined,
+      false,
+    );
+
+    expect(() => guard.canActivate(context)).toThrow(UnauthorizedException);
   });
 
   it('should correctly extract ActorContext from Gateway headers', () => {

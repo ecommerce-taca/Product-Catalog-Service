@@ -213,7 +213,7 @@ export class PublishPolicyService {
       });
     }
 
-    // 8. Shop KYC Gate & Shop Status
+    // 8. Shop KYC Gate, Shop Status, Profile Completeness & KYC Conflict
     const shopSnapshot = await this.shopSnapshotRepository.findByShopId(shopScope);
     if (!shopSnapshot || shopSnapshot.kyc_status !== KycStatus.APPROVED) {
       throw new ForbiddenException({
@@ -222,10 +222,24 @@ export class PublishPolicyService {
       });
     }
 
+    if (shopSnapshot.kyc_conflict === true) {
+      throw new ForbiddenException({
+        code: 'PRODUCT_KYC_CONFLICT',
+        message: 'Hồ sơ KYC của gian hàng đang có tranh chấp dữ liệu cần đối soát.',
+      });
+    }
+
     if (shopSnapshot.shop_status === ShopStatus.SUSPENDED) {
       throw new ForbiddenException({
         code: 'PRODUCT_SHOP_SUSPENDED',
         message: 'Gian hàng đang bị tạm ngưng hoạt động (SUSPENDED).',
+      });
+    }
+
+    if (shopSnapshot.is_profile_complete !== true) {
+      throw new ForbiddenException({
+        code: 'PRODUCT_SHOP_PROFILE_INCOMPLETE',
+        message: 'Hồ sơ gian hàng chưa hoàn tất thông tin tên và định danh (slug) hợp lệ.',
       });
     }
 

@@ -19,7 +19,11 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "seed:test": "node test/seed-test-shops.js",
-    "test:http": "node test/run-http-tests.js"
+    "test:http": "node test/run-http-tests.js",
+    "test:replica-set": "jest test/projections/shop-replica-set.int-spec.ts",
+    "migrate:shop-snapshots:dry-run": "ts-node scripts/migrate-legacy-shop-snapshots.ts --dry-run",
+    "migrate:shop-snapshots:execute": "ts-node scripts/migrate-legacy-shop-snapshots.ts --execute",
+    "migrate:shop-snapshots:rollback": "ts-node scripts/migrate-legacy-shop-snapshots.ts --rollback"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.750.0",

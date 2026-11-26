@@ -773,6 +773,17 @@ describe('Bulk Product Import Integration Spec [PCAT-IMP-05]', () => {
     workerService = moduleRef.get<ImportWorkerService>(ImportWorkerService);
 
     app = moduleRef.createNestApplication();
+    process.env.ACTOR_CONTEXT_PROXY_SECRET = 'test-local-proxy-secret';
+    app.use(
+      (
+        req: { headers: Record<string, string | string[] | undefined> },
+        _res: unknown,
+        next: () => void,
+      ) => {
+        req.headers['x-taca-local-proxy-secret'] = 'test-local-proxy-secret';
+        next();
+      },
+    );
     const reflector = app.get(Reflector);
     app.useGlobalGuards(new ActorContextGuard(reflector));
     app.useGlobalInterceptors(new ResponseEnvelopeInterceptor(reflector));

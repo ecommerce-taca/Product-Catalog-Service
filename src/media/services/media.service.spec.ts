@@ -88,6 +88,14 @@ describe('MediaService', () => {
         etag: 'mock-etag',
       }),
       getPublicUrl: jest.fn((key: string) => `http://localhost:9000/test-bucket/${key}`),
+      getPresignedGetUrl: jest.fn(
+        async (key: string) =>
+          `http://localhost:9000/test-bucket/${key}?X-Amz-Signature=mock-sig-123456`,
+      ),
+      generatePresignedDownloadUrl: jest.fn(async (key: string) => ({
+        downloadUrl: `http://localhost:9000/test-bucket/${key}?X-Amz-Signature=mock-sig-123456`,
+        expiresAt: new Date(Date.now() + 600000),
+      })),
     };
 
     mockTransactionRunner = {
@@ -318,6 +326,7 @@ describe('MediaService', () => {
       expect(result.media_id).toBe(mediaId);
       expect(result.status).toBe(MediaStatus.READY);
       expect(result.url).toContain(objectKey);
+      expect(result.url).toContain('X-Amz-Signature');
 
       expect(mockStorageService.verifyObjectUploaded).toHaveBeenCalledWith(
         objectKey,
@@ -439,6 +448,7 @@ describe('MediaService', () => {
       expect(result).toHaveLength(1);
       expect(result[0].media_id).toBe('media-1');
       expect(result[0].url).toContain('key-1.jpg');
+      expect(result[0].url).toContain('X-Amz-Signature');
     });
 
     it('should reject listMedia when product belongs to another shop (IDOR)', async () => {

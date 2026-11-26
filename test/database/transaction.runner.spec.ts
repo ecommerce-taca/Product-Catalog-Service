@@ -105,4 +105,19 @@ describe('TransactionRunner', () => {
     expect(mockConnection.startSession).toHaveBeenCalledTimes(1);
     expect(mockSession.endSession).toHaveBeenCalledTimes(1);
   });
+
+  it('Task 2.2.3.1 / Requirement 8 - Commit thất bại không báo thành công: should throw if withTransaction rejects during commit', async () => {
+    const commitError = new Error('Transaction commit failed: WriteConflict');
+    mockSession.withTransaction.mockRejectedValueOnce(commitError);
+
+    const work = jest.fn().mockResolvedValue('premature-result');
+
+    await expect(transactionRunner.execute(work)).rejects.toThrow(
+      'Transaction commit failed: WriteConflict',
+    );
+
+    expect(mockConnection.startSession).toHaveBeenCalledTimes(1);
+    expect(mockSession.withTransaction).toHaveBeenCalledTimes(1);
+    expect(mockSession.endSession).toHaveBeenCalledTimes(1);
+  });
 });

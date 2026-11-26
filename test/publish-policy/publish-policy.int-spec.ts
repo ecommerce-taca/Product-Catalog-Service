@@ -268,6 +268,17 @@ describe('Publish Policy Engine & State Machine Integration Spec [TEST-B07]', ()
     }).compile();
 
     app = moduleRef.createNestApplication();
+    process.env.ACTOR_CONTEXT_PROXY_SECRET = 'test-local-proxy-secret';
+    app.use(
+      (
+        req: { headers: Record<string, string | string[] | undefined> },
+        _res: unknown,
+        next: () => void,
+      ) => {
+        req.headers['x-taca-local-proxy-secret'] = 'test-local-proxy-secret';
+        next();
+      },
+    );
     const reflector = app.get(Reflector);
     app.useGlobalGuards(new ActorContextGuard(reflector));
     app.useGlobalInterceptors(new ResponseEnvelopeInterceptor(reflector));
@@ -340,8 +351,11 @@ describe('Publish Policy Engine & State Machine Integration Spec [TEST-B07]', ()
     inMemoryShopSnapshotRepo.set({
       shop_id: shopA,
       name: 'Taca Official Store',
+      slug: 'taca-official-store',
       shop_status: ShopStatus.ACTIVE,
       kyc_status: KycStatus.APPROVED,
+      is_profile_complete: true,
+      kyc_conflict: false,
     });
 
     inMemoryInventoryProjectionRepo.setForProduct(productId, [
@@ -494,8 +508,12 @@ describe('Publish Policy Engine & State Machine Integration Spec [TEST-B07]', ()
       setupReadyProduct(ProductStatus.DRAFT, 1n);
       inMemoryShopSnapshotRepo.set({
         shop_id: shopA,
+        name: 'Taca Official Store',
+        slug: 'taca-official-store',
         shop_status: ShopStatus.SUSPENDED,
         kyc_status: KycStatus.APPROVED,
+        is_profile_complete: true,
+        kyc_conflict: false,
       });
 
       const res = await request(app.getHttpServer())
@@ -505,6 +523,71 @@ describe('Publish Policy Engine & State Machine Integration Spec [TEST-B07]', ()
 
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe('PRODUCT_SHOP_SUSPENDED');
+      expect(inMemoryProductRepo.get(productId).status).toBe(ProductStatus.DRAFT);
+    });
+
+    it('PC-API-028b: Should return 403 PRODUCT_KYC_CONFLICT when shop KYC has kyc_conflict = true', async () => {
+      setupReadyProduct(ProductStatus.DRAFT, 1n);
+      inMemoryShopSnapshotRepo.set({
+        shop_id: shopA,
+        name: 'Taca Official Store',
+        slug: 'taca-official-store',
+        shop_status: ShopStatus.ACTIVE,
+        kyc_status: KycStatus.APPROVED,
+        is_profile_complete: true,
+        kyc_conflict: true,
+      });
+
+      const res = await request(app.getHttpServer())
+        .post(`/seller/products/${productId}/publish`)
+        .set(sellerHeaders)
+        .send({ version: 1 });
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('PRODUCT_KYC_CONFLICT');
+      expect(inMemoryProductRepo.get(productId).status).toBe(ProductStatus.DRAFT);
+    });
+
+    it('PC-API-028c: Should return 403 PRODUCT_SHOP_PROFILE_INCOMPLETE when shop is_profile_complete is false', async () => {
+      setupReadyProduct(ProductStatus.DRAFT, 1n);
+      inMemoryShopSnapshotRepo.set({
+        shop_id: shopA,
+        name: null,
+        slug: null,
+        shop_status: ShopStatus.ACTIVE,
+        kyc_status: KycStatus.APPROVED,
+        is_profile_complete: false,
+        kyc_conflict: false,
+      });
+
+      const res = await request(app.getHttpServer())
+        .post(`/seller/products/${productId}/publish`)
+        .set(sellerHeaders)
+        .send({ version: 1 });
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('PRODUCT_SHOP_PROFILE_INCOMPLETE');
+      expect(inMemoryProductRepo.get(productId).status).toBe(ProductStatus.DRAFT);
+    });
+
+    it('PC-API-028d: Should return 403 PRODUCT_SHOP_PROFILE_INCOMPLETE when shop is_profile_complete is missing/undefined', async () => {
+      setupReadyProduct(ProductStatus.DRAFT, 1n);
+      inMemoryShopSnapshotRepo.set({
+        shop_id: shopA,
+        name: 'Taca Official Store',
+        slug: 'taca-official-store',
+        shop_status: ShopStatus.ACTIVE,
+        kyc_status: KycStatus.APPROVED,
+        kyc_conflict: false,
+      });
+
+      const res = await request(app.getHttpServer())
+        .post(`/seller/products/${productId}/publish`)
+        .set(sellerHeaders)
+        .send({ version: 1 });
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('PRODUCT_SHOP_PROFILE_INCOMPLETE');
       expect(inMemoryProductRepo.get(productId).status).toBe(ProductStatus.DRAFT);
     });
 

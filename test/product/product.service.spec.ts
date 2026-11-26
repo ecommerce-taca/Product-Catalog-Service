@@ -20,6 +20,7 @@ import { ProductStatus } from '../../src/database/schemas/product.schema';
 import { CategoryStatus } from '../../src/database/schemas/category.schema';
 import { OutboxRepositoryPort } from '../../src/outbox/repositories/outbox.repository.interface';
 import { TransactionRunner } from '../../src/database/transaction.runner';
+import { S3StorageService } from '../../src/integrations/storage/s3-storage.service';
 
 describe('ProductService', () => {
   let service: ProductService;
@@ -306,6 +307,66 @@ describe('ProductService', () => {
         status: 'READY',
         is_cover: true,
       });
+    });
+
+    it('should return presigned GET URLs for seller media when storageService is provided', async () => {
+      const mockStorage = {
+        getPresignedGetUrl: jest.fn(
+          async (key: string) =>
+            `http://localhost:9000/taca-product-media-prod/${key}?X-Amz-Signature=mock-sig`,
+        ),
+        getPublicUrl: jest.fn(),
+      };
+
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          ProductService,
+          { provide: 'ProductRepositoryPort', useValue: mockProductRepository },
+          { provide: 'ProductCategoryRepositoryPort', useValue: mockProductCategoryRepository },
+          { provide: 'CategoryRepositoryPort', useValue: mockCategoryRepository },
+          {
+            provide: 'AttributeDefinitionRepositoryPort',
+            useValue: mockAttributeDefinitionRepository,
+          },
+          { provide: 'SkuRepositoryPort', useValue: mockSkuRepository },
+          { provide: OutboxRepositoryPort, useValue: mockOutboxRepository },
+          { provide: 'ProductMediaRepositoryPort', useValue: mockMediaRepository },
+          { provide: TransactionRunner, useValue: mockTransactionRunner },
+          { provide: S3StorageService, useValue: mockStorage },
+        ],
+      }).compile();
+
+      const serviceWithStorage = module.get<ProductService>(ProductService);
+
+      mockProductRepository.findById.mockResolvedValue({
+        _id: 'prod-01',
+        shop_id: actorShopId,
+        status: ProductStatus.ACTIVE,
+        version: BigInt(2),
+        title: 'Áo khoác',
+        slug: 'ao-khoac',
+        description: 'Mô tả',
+        price_summary: null,
+        block_reason: null,
+      });
+      mockAttributeDefinitionRepository.findByScope.mockResolvedValue([]);
+      mockSkuRepository.findByProductId.mockResolvedValue([]);
+      mockProductCategoryRepository.findByProductId.mockResolvedValue([]);
+      mockMediaRepository.findByProductId.mockResolvedValue([
+        {
+          _id: 'media-01',
+          object_key: 'products/shop-1/product-1/media-01.jpg',
+          status: 'READY',
+          is_cover: true,
+        },
+      ]);
+
+      const result = await serviceWithStorage.getSellerProductDetail(actorShopId, 'prod-01');
+      expect(result.media).toHaveLength(1);
+      expect(result.media[0].url).toContain('X-Amz-Signature=mock-sig');
+      expect(mockStorage.getPresignedGetUrl).toHaveBeenCalledWith(
+        'products/shop-1/product-1/media-01.jpg',
+      );
     });
   });
 
