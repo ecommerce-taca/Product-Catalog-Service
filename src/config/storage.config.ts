@@ -20,8 +20,7 @@ export interface StorageConfig {
 export default registerAs('storage', (): StorageConfig => {
   const publicBaseUrl = process.env.CDN_BASE_URL || process.env.AWS_S3_PUBLIC_URL;
   const signReadUrlsEnv = process.env.MEDIA_SIGN_READ_URLS;
-  const signReadUrls =
-    signReadUrlsEnv !== undefined ? signReadUrlsEnv === 'true' : !publicBaseUrl;
+  const signReadUrls = signReadUrlsEnv !== undefined ? signReadUrlsEnv === 'true' : !publicBaseUrl;
 
   return {
     region: process.env.AWS_REGION || 'ap-southeast-1',

@@ -8,7 +8,10 @@ import { ProductStatus } from '../../src/database/schemas/product.schema';
 import { CategoryStatus } from '../../src/database/schemas/category.schema';
 import { SkuStatus } from '../../src/database/schemas/sku.schema';
 import { MediaStatus } from '../../src/database/schemas/product-media.schema';
-import { EVENT_SHOP_KYC_APPROVED, EVENT_SHOP_STATUS_CHANGED } from '../../src/integrations/kafka/kafka.constants';
+import {
+  EVENT_SHOP_KYC_APPROVED,
+  EVENT_SHOP_STATUS_CHANGED,
+} from '../../src/integrations/kafka/kafka.constants';
 
 describe('BUG-057 & BUG-058 Regression Suite', () => {
   const shopId = '01950000-0000-7000-8000-000000000001';
@@ -35,7 +38,9 @@ describe('BUG-057 & BUG-058 Regression Suite', () => {
       const s3 = new S3StorageService(cfg);
       const url = await s3.resolveMediaUrl('products/shop-1/product-1/media-1.png');
 
-      expect(url).toContain('http://minio-dev:9000/taca-product-media-prod/products/shop-1/product-1/media-1.png');
+      expect(url).toContain(
+        'http://minio-dev:9000/taca-product-media-prod/products/shop-1/product-1/media-1.png',
+      );
       expect(url).toContain('X-Amz-Algorithm=AWS4-HMAC-SHA256');
       expect(url).toContain('X-Amz-Signature=');
       expect(url).toContain('X-Amz-Expires=1800');
@@ -60,7 +65,9 @@ describe('BUG-057 & BUG-058 Regression Suite', () => {
       const s3 = new S3StorageService(cfg);
       const url = await s3.resolveMediaUrl('products/shop-1/product-1/media-1.png');
 
-      expect(url).toBe('https://taca.thanhtanengineer.id.vn/media/products/shop-1/product-1/media-1.png');
+      expect(url).toBe(
+        'https://taca.thanhtanengineer.id.vn/media/products/shop-1/product-1/media-1.png',
+      );
       expect(url).not.toContain('X-Amz-Signature=');
     });
   });
@@ -94,7 +101,13 @@ describe('BUG-057 & BUG-058 Regression Suite', () => {
         occurred_at: '2026-11-30T10:04:59Z', // 1s older than shop.updated
         aggregate_type: 'SHOP',
         aggregate_id: shopId,
-        payload: { shop_id: shopId, kyc_case_id: 'case-1', kyc_status: 'APPROVED', version: 2, approved_at: '2026-11-30T10:04:59Z' },
+        payload: {
+          shop_id: shopId,
+          kyc_case_id: 'case-1',
+          kyc_status: 'APPROVED',
+          version: 2,
+          approved_at: '2026-11-30T10:04:59Z',
+        },
       });
 
       expect(res.dropped).toBeUndefined();
@@ -163,11 +176,34 @@ describe('BUG-057 & BUG-058 Regression Suite', () => {
 
       const svc = new PublishPolicyService(
         {} as any,
-        { findByProductId: jest.fn().mockResolvedValue([{ category_id: catId, is_primary: true }]) } as any,
-        { findById: jest.fn().mockResolvedValue({ _id: catId, name: 'Cat', path: catId, status: CategoryStatus.ACTIVE }) } as any,
+        {
+          findByProductId: jest.fn().mockResolvedValue([{ category_id: catId, is_primary: true }]),
+        } as any,
+        {
+          findById: jest.fn().mockResolvedValue({
+            _id: catId,
+            name: 'Cat',
+            path: catId,
+            status: CategoryStatus.ACTIVE,
+          }),
+        } as any,
         { resolveEffectiveTaxRateFromList: jest.fn().mockReturnValue(1000) } as any,
-        { findByProductId: jest.fn().mockResolvedValue([{ _id: 'sku-1', seller_sku: 'SKU1', variant_key: 'k1', status: SkuStatus.ACTIVE, price_override: 50000 }]) } as any,
-        { findActiveByProductId: jest.fn().mockResolvedValue([{ _id: 'm-1', is_cover: true, status: MediaStatus.READY }]) } as any,
+        {
+          findByProductId: jest.fn().mockResolvedValue([
+            {
+              _id: 'sku-1',
+              seller_sku: 'SKU1',
+              variant_key: 'k1',
+              status: SkuStatus.ACTIVE,
+              price_override: 50000,
+            },
+          ]),
+        } as any,
+        {
+          findActiveByProductId: jest
+            .fn()
+            .mockResolvedValue([{ _id: 'm-1', is_cover: true, status: MediaStatus.READY }]),
+        } as any,
         {} as any,
         shopRepo as any,
         { findByProductId: jest.fn().mockResolvedValue([]) } as any,

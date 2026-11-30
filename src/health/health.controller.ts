@@ -74,7 +74,11 @@ export class HealthController {
       if (this.kafkaConsumer) {
         const k = this.kafkaConsumer.getStatus();
         checks.kafka = {
-          status: !k.enabled ? 'DISABLED' : k.connected && k.missingTopics.length === 0 ? 'UP' : 'DEGRADED',
+          status: !k.enabled
+            ? 'DISABLED'
+            : k.connected && k.missingTopics.length === 0
+              ? 'UP'
+              : 'DEGRADED',
           subscribed_topics: k.subscribedTopics,
           missing_topics: k.missingTopics,
         };

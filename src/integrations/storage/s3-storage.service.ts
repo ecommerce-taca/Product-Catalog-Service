@@ -57,8 +57,7 @@ export class S3StorageService {
       config?.signedUrlTtl || parseInt(process.env.MEDIA_SIGNED_URL_TTL || '600', 10);
     this.publicBaseUrl =
       config?.publicBaseUrl || process.env.CDN_BASE_URL || process.env.AWS_S3_PUBLIC_URL;
-    this.readUrlTtl =
-      config?.readUrlTtl || parseInt(process.env.MEDIA_READ_URL_TTL || '3600', 10);
+    this.readUrlTtl = config?.readUrlTtl || parseInt(process.env.MEDIA_READ_URL_TTL || '3600', 10);
     const signReadUrlsEnv = process.env.MEDIA_SIGN_READ_URLS;
     this.signReadUrls =
       config?.signReadUrls ??
