@@ -298,7 +298,13 @@ export class MediaService {
       });
     }
 
-    const publicUrl = this.storageService.getPublicUrl(media.object_key);
+    const resolvedUrl =
+      typeof this.storageService.resolveMediaUrl === 'function'
+        ? await this.storageService.resolveMediaUrl(media.object_key)
+        : this.storageService.getPublicUrl(media.object_key);
+    const publicUrl = this.storageService.publicBaseUrl
+      ? this.storageService.getPublicUrl(media.object_key)
+      : resolvedUrl;
 
     // 5. Atomic transaction: if cover is true, unset other covers and mark READY, record outbox & audit
     await this.transactionRunner.execute(async (session) => {
@@ -376,7 +382,7 @@ export class MediaService {
     return {
       media_id: media._id,
       status: MediaStatus.READY,
-      url: publicUrl,
+      url: resolvedUrl,
     };
   }
 
@@ -406,7 +412,7 @@ export class MediaService {
     }
 
     const items = await this.mediaRepository.findByProductId(productId);
-    return items.map((item) => this.mapToItemDto(item));
+    return Promise.all(items.map((item) => this.mapToItemDto(item)));
   }
 
   /**
@@ -523,7 +529,11 @@ export class MediaService {
     return { success: true };
   }
 
-  private mapToItemDto(item: ProductMediaDocument): ProductMediaItemDto {
+  private async mapToItemDto(item: ProductMediaDocument): Promise<ProductMediaItemDto> {
+    const url =
+      typeof this.storageService.resolveMediaUrl === 'function'
+        ? await this.storageService.resolveMediaUrl(item.object_key)
+        : this.storageService.getPublicUrl(item.object_key);
     return {
       media_id: item._id,
       product_id: item.product_id,
@@ -536,7 +546,7 @@ export class MediaService {
       sort_order: item.sort_order,
       is_cover: item.is_cover,
       status: item.status,
-      url: this.storageService.getPublicUrl(item.object_key),
+      url,
       uploaded_by: item.uploaded_by,
       created_at: item.created_at,
       updated_at: item.updated_at,

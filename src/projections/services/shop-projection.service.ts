@@ -88,16 +88,31 @@ export class ShopProjectionService {
       event.payload?.version ??
       (event as unknown as { version?: number | bigint }).version;
 
+    const isKycLifecycleEvent =
+      event.event_type === EVENT_SHOP_KYC_SUBMITTED ||
+      event.event_type === EVENT_SHOP_KYC_APPROVED ||
+      event.event_type === EVENT_SHOP_KYC_NEEDS_INFO ||
+      event.event_type === EVENT_SHOP_KYC_REJECTED ||
+      event.event_type === EVENT_SHOP_KYC_EXPIRED;
+    const isStatusChangedEvent = event.event_type === EVENT_SHOP_STATUS_CHANGED;
+
     if (eventVersion !== undefined && eventVersion !== null) {
       const ver = BigInt(eventVersion);
-      if (existing && ver <= existing.source_version) {
+      // Auth-user emits shop.kyc.approved and shop.status_changed in the same TX with the same shop version.
+      // Allow equal version for KYC/status transition events (duplicate event_id is already deduped above).
+      const isStaleVersion =
+        isKycLifecycleEvent || isStatusChangedEvent
+          ? existing && ver < existing.source_version
+          : existing && ver <= existing.source_version;
+      if (existing && isStaleVersion) {
         this.logger.log(
           `Dropping out-of-order/stale event ${event.event_id} for shop ${shopId}. Event version: ${ver}, current: ${existing.source_version}`,
         );
         return { success: true, dropped: true, reason: 'OUT_OF_ORDER' };
       }
     } else {
-      // 2. Unversioned events (e.g. shop.kyc.*) timestamp ordering
+      // 2. Unversioned events (e.g. legacy shop.kyc.* without version) timestamp ordering.
+      // Do not drop an incoming shop.kyc.approved event just because a prior shop.updated touched updated_at.
       if (existing) {
         const eventTime = new Date(event.occurred_at).getTime();
         const existingTime = new Date(existing.updated_at).getTime();

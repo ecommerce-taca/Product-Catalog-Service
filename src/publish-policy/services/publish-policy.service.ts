@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { v7 as uuidv7 } from 'uuid';
 import { ProductDocument, ProductStatus } from '../../database/schemas/product.schema';
@@ -21,6 +22,7 @@ import { AuditAction, AuditTargetType } from '../../database/schemas/catalog-aud
 import { AggregateType } from '../../database/schemas/outbox-event.schema';
 import { AttributeScopeType } from '../../database/schemas/attribute-definition.schema';
 import { TransactionRunner } from '../../database/transaction.runner';
+import { AuthUserClientService } from '../../integrations/auth-user/auth-user-client.service';
 import { TraceContextStorage } from '../../common/context/trace-context.storage';
 import { ProductRepositoryPort } from '../../product/repositories/product.repository.interface';
 import { ProductCategoryRepositoryPort } from '../../category/repositories/product-category.repository.interface';
@@ -75,6 +77,7 @@ export class PublishPolicyService {
     private readonly outboxRepository: OutboxRepositoryPort,
     private readonly catalogAuditRepository: CatalogAuditRepositoryPort,
     private readonly transactionRunner: TransactionRunner,
+    @Optional() private readonly authUserClient?: AuthUserClientService,
   ) {}
 
   /**
@@ -213,8 +216,28 @@ export class PublishPolicyService {
       });
     }
 
-    // 8. Shop KYC Gate & Shop Status
-    const shopSnapshot = await this.shopSnapshotRepository.findByShopId(shopScope);
+    // 8. Shop KYC Gate & Shop Status (with read-through fallback to Auth-User when snapshot is missing/non-approved)
+    let shopSnapshot = await this.shopSnapshotRepository.findByShopId(shopScope);
+    if (
+      (!shopSnapshot || shopSnapshot.kyc_status !== KycStatus.APPROVED) &&
+      this.authUserClient?.isConfigured()
+    ) {
+      const remote = await this.authUserClient.fetchShopSnapshot(shopScope);
+      if (remote) {
+        shopSnapshot = await this.shopSnapshotRepository.upsertSnapshot({
+          _id: remote.shop_id,
+          shop_id: remote.shop_id,
+          name: remote.name || shopSnapshot?.name || `Shop ${shopScope.substring(0, 8)}`,
+          slug: remote.slug || shopSnapshot?.slug || `shop-${shopScope.substring(0, 8)}`,
+          logo_url: remote.logo_url ?? shopSnapshot?.logo_url ?? null,
+          shop_status: remote.status || ShopStatus.ACTIVE,
+          kyc_status: remote.kyc_status,
+          source_version: BigInt(remote.version ?? 1),
+          source_event_id: `http-sync-${uuidv7()}`,
+          updated_at: remote.updated_at ? new Date(remote.updated_at) : new Date(),
+        });
+      }
+    }
     if (!shopSnapshot || shopSnapshot.kyc_status !== KycStatus.APPROVED) {
       throw new ForbiddenException({
         code: 'PRODUCT_KYC_REQUIRED',

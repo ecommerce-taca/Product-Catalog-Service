@@ -300,15 +300,19 @@ export class ProductService {
         primary_category_id: primaryAssignment?.category_id || product.primary_category_id || null,
         secondary_category_ids: secondaryAssignments,
       },
-      media: (mediaItems || []).map((m) => ({
-        media_id: m._id,
-        url:
-          this.storageService?.getPublicUrl(m.object_key) ??
-          (m as unknown as { url?: string }).url ??
-          m.object_key,
-        status: m.status,
-        is_cover: Boolean(m.is_cover),
-      })),
+      media: await Promise.all(
+        (mediaItems || []).map(async (m) => ({
+          media_id: m._id,
+          url:
+            (typeof this.storageService?.resolveMediaUrl === 'function'
+              ? await this.storageService.resolveMediaUrl(m.object_key)
+              : this.storageService?.getPublicUrl(m.object_key)) ??
+            (m as unknown as { url?: string }).url ??
+            m.object_key,
+          status: m.status,
+          is_cover: Boolean(m.is_cover),
+        })),
+      ),
       shop_projection: shopProjection,
       block_reason: product.status === ProductStatus.BLOCKED ? product.block_reason : null,
     };
