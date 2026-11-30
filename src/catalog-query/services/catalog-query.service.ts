@@ -292,13 +292,18 @@ export class CatalogQueryService {
         return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
       });
 
-    const mediaDtos: ProductDetailMediaDto[] = readyMedia.map((m) => ({
-      media_id: String(m._id),
-      url: this.s3StorageService.getPublicUrl(m.object_key),
-      content_type: m.content_type,
-      is_cover: m.is_cover,
-      sort_order: m.sort_order ?? 0,
-    }));
+    const mediaDtos: ProductDetailMediaDto[] = await Promise.all(
+      readyMedia.map(async (m) => ({
+        media_id: String(m._id),
+        url:
+          typeof this.s3StorageService.resolveMediaUrl === 'function'
+            ? await this.s3StorageService.resolveMediaUrl(m.object_key)
+            : this.s3StorageService.getPublicUrl(m.object_key),
+        content_type: m.content_type,
+        is_cover: m.is_cover,
+        sort_order: m.sort_order ?? 0,
+      })),
+    );
 
     // Active SKUs only
     const activeSkus = skus.filter((s) => s.status === SkuStatus.ACTIVE);
@@ -515,7 +520,8 @@ export class CatalogQueryService {
 
     const taxRateMap = new Map<string, number | null>(taxRateEntries);
 
-    return products.map((product) => {
+    return Promise.all(
+      products.map(async (product) => {
       const productId = String(product._id);
       const shopSnapshot = shopMap.get(product.shop_id);
       const shop = shopSnapshot
@@ -546,7 +552,10 @@ export class CatalogQueryService {
       const coverMedia = coverMediaItem
         ? {
             media_id: String(coverMediaItem._id),
-            url: this.s3StorageService.getPublicUrl(coverMediaItem.object_key),
+            url:
+              typeof this.s3StorageService.resolveMediaUrl === 'function'
+                ? await this.s3StorageService.resolveMediaUrl(coverMediaItem.object_key)
+                : this.s3StorageService.getPublicUrl(coverMediaItem.object_key),
             content_type: coverMediaItem.content_type,
           }
         : null;
@@ -630,6 +639,7 @@ export class CatalogQueryService {
           as_of: latestAsOf,
         },
       };
-    });
+      }),
+    );
   }
 }

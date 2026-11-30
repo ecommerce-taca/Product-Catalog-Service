@@ -38,6 +38,8 @@ export class S3StorageService {
   readonly endpoint?: string;
   readonly forcePathStyle: boolean;
   readonly signedUrlTtl: number;
+  readonly readUrlTtl: number;
+  readonly signReadUrls: boolean;
   readonly publicBaseUrl?: string;
   readonly verifyAttempts: number;
   readonly verifyRetryDelayMs: number;
@@ -55,6 +57,12 @@ export class S3StorageService {
       config?.signedUrlTtl || parseInt(process.env.MEDIA_SIGNED_URL_TTL || '600', 10);
     this.publicBaseUrl =
       config?.publicBaseUrl || process.env.CDN_BASE_URL || process.env.AWS_S3_PUBLIC_URL;
+    this.readUrlTtl =
+      config?.readUrlTtl || parseInt(process.env.MEDIA_READ_URL_TTL || '3600', 10);
+    const signReadUrlsEnv = process.env.MEDIA_SIGN_READ_URLS;
+    this.signReadUrls =
+      config?.signReadUrls ??
+      (signReadUrlsEnv !== undefined ? signReadUrlsEnv === 'true' : !this.publicBaseUrl);
     this.verifyAttempts = Math.max(1, config?.verifyAttempts ?? 4);
     this.verifyRetryDelayMs = Math.max(0, config?.verifyRetryDelayMs ?? 500);
 
@@ -397,6 +405,19 @@ export class S3StorageService {
       this.logger.warn(`Failed to verify object upload for key=${objectKey}: ${errMsg}`);
       return { verified: false };
     }
+  }
+
+  /**
+   * Resolves a browser-accessible read URL for a media object key.
+   * Uses CDN/public proxy URL when configured; otherwise signs an AWS SigV4
+   * Presigned GET URL so private S3/MinIO buckets do not return 403 Forbidden.
+   */
+  async resolveMediaUrl(objectKey: string): Promise<string> {
+    if (this.signReadUrls) {
+      const { downloadUrl } = await this.generatePresignedDownloadUrl(objectKey, this.readUrlTtl);
+      return downloadUrl;
+    }
+    return this.getPublicUrl(objectKey);
   }
 
   /**
