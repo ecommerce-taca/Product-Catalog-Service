@@ -6,6 +6,7 @@ export interface StorageConfig {
   secretAccessKey: string;
   bucket: string;
   endpoint?: string;
+  publicEndpoint?: string;
   forcePathStyle: boolean;
   signedUrlTtl: number;
   readUrlTtl: number;
@@ -21,13 +22,16 @@ export default registerAs('storage', (): StorageConfig => {
   const publicBaseUrl = process.env.CDN_BASE_URL || process.env.AWS_S3_PUBLIC_URL;
   const signReadUrlsEnv = process.env.MEDIA_SIGN_READ_URLS;
   const signReadUrls = signReadUrlsEnv !== undefined ? signReadUrlsEnv === 'true' : !publicBaseUrl;
+  const endpoint = process.env.AWS_S3_ENDPOINT?.trim() || 'http://localhost:9000';
+  const publicEndpoint = process.env.AWS_S3_PUBLIC_ENDPOINT?.trim() || endpoint;
 
   return {
     region: process.env.AWS_REGION || 'ap-southeast-1',
     accessKeyId: process.env.AWS_ACCESS_KEY_ID || 'minioadmin',
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || 'minioadmin',
     bucket: process.env.AWS_S3_BUCKET || 'taca-product-media-prod',
-    endpoint: process.env.AWS_S3_ENDPOINT || 'http://localhost:9000',
+    endpoint,
+    publicEndpoint,
     forcePathStyle: process.env.AWS_S3_FORCE_PATH_STYLE !== 'false',
     signedUrlTtl: parseInt(process.env.MEDIA_SIGNED_URL_TTL || '600', 10),
     readUrlTtl: parseInt(process.env.MEDIA_READ_URL_TTL || '3600', 10),

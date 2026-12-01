@@ -36,6 +36,7 @@ export class S3StorageService {
   readonly accessKeyId: string;
   readonly secretAccessKey: string;
   readonly endpoint?: string;
+  readonly publicEndpoint?: string;
   readonly forcePathStyle: boolean;
   readonly signedUrlTtl: number;
   readonly readUrlTtl: number;
@@ -51,7 +52,12 @@ export class S3StorageService {
     this.accessKeyId = config?.accessKeyId || process.env.AWS_ACCESS_KEY_ID || 'minioadmin';
     this.secretAccessKey =
       config?.secretAccessKey || process.env.AWS_SECRET_ACCESS_KEY || 'minioadmin';
-    this.endpoint = config?.endpoint || process.env.AWS_S3_ENDPOINT || 'http://localhost:9000';
+    this.endpoint =
+      config?.endpoint?.trim() || process.env.AWS_S3_ENDPOINT?.trim() || 'http://localhost:9000';
+    this.publicEndpoint =
+      config?.publicEndpoint?.trim() ||
+      process.env.AWS_S3_PUBLIC_ENDPOINT?.trim() ||
+      this.endpoint;
     this.forcePathStyle = config?.forcePathStyle ?? process.env.AWS_S3_FORCE_PATH_STYLE === 'true';
     this.signedUrlTtl =
       config?.signedUrlTtl || parseInt(process.env.MEDIA_SIGNED_URL_TTL || '600', 10);
@@ -154,11 +160,12 @@ export class S3StorageService {
 
   /**
    * Generates an AWS SigV4 Presigned GET URL for downloading objects directly from S3/MinIO.
-   * TTL defaults to 1800s (30 minutes).
+   * Uses `publicEndpoint` (falling back to `endpoint`) so browser-facing URLs are signed
+   * with the exact protocol, host, port, and base path the client will send.
    */
   async generatePresignedDownloadUrl(
     objectKey: string,
-    ttlSeconds = 1800,
+    ttlSeconds: number = this.signedUrlTtl,
   ): Promise<PresignedDownloadResult> {
     const now = new Date();
     const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
@@ -168,18 +175,25 @@ export class S3StorageService {
     const cleanKey = objectKey.replace(/^\//, '');
     const credential = `${this.accessKeyId}/${dateStamp}/${this.region}/s3/aws4_request`;
 
-    let endpointUrl = this.endpoint || 'https://s3.amazonaws.com';
+    let endpointUrl = this.publicEndpoint || this.endpoint || 'https://s3.amazonaws.com';
     if (!endpointUrl.startsWith('http://') && !endpointUrl.startsWith('https://')) {
       endpointUrl = `https://${endpointUrl}`;
     }
     const urlObj = new URL(endpointUrl);
     const host = urlObj.host;
+    const basePath = urlObj.pathname.replace(/\/+$/, '');
+    const encodedKey = cleanKey.split('/').map(encodeURIComponent).join('/');
+    const bucketSegment = `/${encodeURIComponent(this.bucket)}`;
 
     let canonicalUri: string;
     if (this.forcePathStyle) {
-      canonicalUri = `/${this.bucket}/${cleanKey.split('/').map(encodeURIComponent).join('/')}`;
+      if (basePath === bucketSegment || basePath.endsWith(bucketSegment)) {
+        canonicalUri = `${basePath}/${encodedKey}`;
+      } else {
+        canonicalUri = `${basePath}${bucketSegment}/${encodedKey}`;
+      }
     } else {
-      canonicalUri = `/${cleanKey.split('/').map(encodeURIComponent).join('/')}`;
+      canonicalUri = `${basePath}/${encodedKey}`;
     }
 
     const queryParams: Record<string, string> = {
@@ -224,6 +238,14 @@ export class S3StorageService {
       downloadUrl,
       expiresAt,
     };
+  }
+
+  /**
+   * Convenience helper returning only the Presigned GET URL string.
+   */
+  async getPresignedGetUrl(objectKey: string, ttlSeconds?: number): Promise<string> {
+    const { downloadUrl } = await this.generatePresignedDownloadUrl(objectKey, ttlSeconds);
+    return downloadUrl;
   }
 
   /**

@@ -226,7 +226,7 @@ describe('S3StorageService', () => {
       expect(parsed.searchParams.get('X-Amz-Signature')).toBeDefined();
     });
 
-    it('should use external host and origin instead of Docker-internal minio:9000', async () => {
+    it('should use configured publicEndpoint host and origin instead of Docker-internal minio:9000', async () => {
       const dockerModule = await Test.createTestingModule({
         providers: [
           S3StorageService,
@@ -236,6 +236,7 @@ describe('S3StorageService', () => {
               get: jest.fn(() => ({
                 ...mockConfig,
                 endpoint: 'http://minio:9000',
+                publicEndpoint: 'http://localhost:9000',
               })),
             },
           },
@@ -250,6 +251,102 @@ describe('S3StorageService', () => {
       expect(parsedUrl.origin).toBe('http://localhost:9000');
       expect(result.downloadUrl).not.toContain('minio:9000');
       expect(parsedUrl.pathname).toBe('/test-bucket/images/test.jpg');
+    });
+
+    it('should fallback to endpoint when publicEndpoint is not configured (backward compatibility)', async () => {
+      const fallbackModule = await Test.createTestingModule({
+        providers: [
+          S3StorageService,
+          {
+            provide: ConfigService,
+            useValue: {
+              get: jest.fn(() => ({
+                ...mockConfig,
+                endpoint: 'http://minio:9000',
+                publicEndpoint: undefined,
+              })),
+            },
+          },
+        ],
+      }).compile();
+
+      const fallbackService = fallbackModule.get<S3StorageService>(S3StorageService);
+      const result = await fallbackService.generatePresignedDownloadUrl('images/test.jpg');
+
+      const parsedUrl = new URL(result.downloadUrl);
+      expect(parsedUrl.protocol).toBe('http:');
+      expect(parsedUrl.host).toBe('minio:9000');
+      expect(parsedUrl.origin).toBe('http://minio:9000');
+      expect(parsedUrl.pathname).toBe('/test-bucket/images/test.jpg');
+      expect(result.downloadUrl).not.toContain('localhost');
+    });
+
+    it('should sign Presigned GET with exact protocol, hostname, port, and path of production publicEndpoint', async () => {
+      const crypto = await import('crypto');
+      const prodModule = await Test.createTestingModule({
+        providers: [
+          S3StorageService,
+          {
+            provide: ConfigService,
+            useValue: {
+              get: jest.fn(() => ({
+                ...mockConfig,
+                endpoint: 'http://minio:9000',
+                publicEndpoint: 'https://s3.prod.example.com:8443/storage/',
+              })),
+            },
+          },
+        ],
+      }).compile();
+
+      const prodService = prodModule.get<S3StorageService>(S3StorageService);
+      const result = await prodService.generatePresignedDownloadUrl('products/cover.png', 900);
+
+      const parsedUrl = new URL(result.downloadUrl);
+      expect(parsedUrl.protocol).toBe('https:');
+      expect(parsedUrl.hostname).toBe('s3.prod.example.com');
+      expect(parsedUrl.port).toBe('8443');
+      expect(parsedUrl.host).toBe('s3.prod.example.com:8443');
+      expect(parsedUrl.pathname).toBe('/storage/test-bucket/products/cover.png');
+
+      // Recompute SigV4 signature using parsedUrl's exact host and pathname to verify signing matches URL
+      const amzDate = parsedUrl.searchParams.get('X-Amz-Date')!;
+      const dateStamp = amzDate.substring(0, 8);
+      const queryParams: Record<string, string> = {
+        'X-Amz-Algorithm': parsedUrl.searchParams.get('X-Amz-Algorithm')!,
+        'X-Amz-Credential': parsedUrl.searchParams.get('X-Amz-Credential')!,
+        'X-Amz-Date': amzDate,
+        'X-Amz-Expires': parsedUrl.searchParams.get('X-Amz-Expires')!,
+        'X-Amz-SignedHeaders': parsedUrl.searchParams.get('X-Amz-SignedHeaders')!,
+      };
+      const canonicalQueryString = Object.keys(queryParams)
+        .sort()
+        .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(queryParams[k])}`)
+        .join('&');
+      const canonicalRequest = [
+        'GET',
+        parsedUrl.pathname,
+        canonicalQueryString,
+        `host:${parsedUrl.host}\n`,
+        'host',
+        'UNSIGNED-PAYLOAD',
+      ].join('\n');
+      const stringToSign = [
+        'AWS4-HMAC-SHA256',
+        amzDate,
+        `${dateStamp}/ap-southeast-1/s3/aws4_request`,
+        crypto.createHash('sha256').update(canonicalRequest).digest('hex'),
+      ].join('\n');
+      const kDate = crypto
+        .createHmac('sha256', 'AWS4' + 'test-secret-key')
+        .update(dateStamp)
+        .digest();
+      const kRegion = crypto.createHmac('sha256', kDate).update('ap-southeast-1').digest();
+      const kService = crypto.createHmac('sha256', kRegion).update('s3').digest();
+      const kSigning = crypto.createHmac('sha256', kService).update('aws4_request').digest();
+      const expectedSig = crypto.createHmac('sha256', kSigning).update(stringToSign).digest('hex');
+
+      expect(parsedUrl.searchParams.get('X-Amz-Signature')).toBe(expectedSig);
     });
 
     it('should not duplicate bucket path when publicEndpoint or publicBaseUrl contains bucket suffix', async () => {
@@ -458,6 +555,46 @@ describe('S3StorageService', () => {
 
       await expect(promise).rejects.toThrow('S3 download exceeded max size of 100 bytes');
       expect(destroySpy).toHaveBeenCalled();
+    });
+  });
+
+  describe('storageConfig', () => {
+    const originalEndpoint = process.env.AWS_S3_ENDPOINT;
+    const originalPublicEndpoint = process.env.AWS_S3_PUBLIC_ENDPOINT;
+
+    afterEach(() => {
+      if (originalEndpoint === undefined) {
+        delete process.env.AWS_S3_ENDPOINT;
+      } else {
+        process.env.AWS_S3_ENDPOINT = originalEndpoint;
+      }
+      if (originalPublicEndpoint === undefined) {
+        delete process.env.AWS_S3_PUBLIC_ENDPOINT;
+      } else {
+        process.env.AWS_S3_PUBLIC_ENDPOINT = originalPublicEndpoint;
+      }
+    });
+
+    it('should read both AWS_S3_ENDPOINT and AWS_S3_PUBLIC_ENDPOINT from env', async () => {
+      process.env.AWS_S3_ENDPOINT = 'http://minio:9000';
+      process.env.AWS_S3_PUBLIC_ENDPOINT = 'https://media.example.com:8443/s3';
+
+      const { default: storageConfig } = await import('../../config/storage.config');
+      const cfg = storageConfig();
+
+      expect(cfg.endpoint).toBe('http://minio:9000');
+      expect(cfg.publicEndpoint).toBe('https://media.example.com:8443/s3');
+    });
+
+    it('should fallback publicEndpoint to AWS_S3_ENDPOINT when AWS_S3_PUBLIC_ENDPOINT is not set', async () => {
+      process.env.AWS_S3_ENDPOINT = 'https://s3.internal.example.com';
+      delete process.env.AWS_S3_PUBLIC_ENDPOINT;
+
+      const { default: storageConfig } = await import('../../config/storage.config');
+      const cfg = storageConfig();
+
+      expect(cfg.endpoint).toBe('https://s3.internal.example.com');
+      expect(cfg.publicEndpoint).toBe('https://s3.internal.example.com');
     });
   });
 });

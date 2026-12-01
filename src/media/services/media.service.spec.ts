@@ -96,6 +96,10 @@ describe('MediaService', () => {
         downloadUrl: `http://localhost:9000/test-bucket/${key}?X-Amz-Signature=mock-sig-123456`,
         expiresAt: new Date(Date.now() + 600000),
       })),
+      resolveMediaUrl: jest.fn(
+        async (key: string) =>
+          `http://localhost:9000/test-bucket/${key}?X-Amz-Signature=mock-sig-123456`,
+      ),
     };
 
     mockTransactionRunner = {
