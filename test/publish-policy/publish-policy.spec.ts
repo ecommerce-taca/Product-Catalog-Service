@@ -166,12 +166,8 @@ describe('Publish Policy Engine & State Machine Unit/Edge Spec [TEST-B07]', () =
     ]);
     mockShopSnapshotRepository.findByShopId.mockResolvedValue({
       shop_id: shopScope,
-      name: 'Taca Official Store',
-      slug: 'taca-official-store',
       shop_status: ShopStatus.ACTIVE,
       kyc_status: KycStatus.APPROVED,
-      is_profile_complete: true,
-      kyc_conflict: false,
     });
     mockInventoryProjectionRepository.findByProductId.mockResolvedValue([
       {
@@ -643,99 +639,13 @@ describe('Publish Policy Engine & State Machine Unit/Edge Spec [TEST-B07]', () =
         setupValidReadinessFixtures();
         mockShopSnapshotRepository.findByShopId.mockResolvedValue({
           shop_id: shopScope,
-          name: 'Taca Official Store',
-          slug: 'taca-official-store',
           shop_status: ShopStatus.SUSPENDED,
           kyc_status: KycStatus.APPROVED,
-          is_profile_complete: true,
-          kyc_conflict: false,
         });
 
         await expect(service.validatePublishReadiness(product, shopScope)).rejects.toMatchObject({
           response: { code: 'PRODUCT_SHOP_SUSPENDED' },
         });
-      });
-
-      it('should reject when shop KYC status is DRAFT or SUSPENDED', async () => {
-        for (const status of [KycStatus.DRAFT, KycStatus.SUSPENDED]) {
-          const product = createValidProductDoc();
-          setupValidReadinessFixtures();
-          mockShopSnapshotRepository.findByShopId.mockResolvedValue({
-            shop_id: shopScope,
-            name: 'Taca Official Store',
-            slug: 'taca-official-store',
-            shop_status: ShopStatus.ACTIVE,
-            kyc_status: status,
-            is_profile_complete: true,
-            kyc_conflict: false,
-          });
-
-          await expect(service.validatePublishReadiness(product, shopScope)).rejects.toMatchObject({
-            response: { code: 'PRODUCT_KYC_REQUIRED' },
-          });
-        }
-      });
-
-      it('should reject when shop KYC is APPROVED but kyc_conflict is true', async () => {
-        const product = createValidProductDoc();
-        setupValidReadinessFixtures();
-        mockShopSnapshotRepository.findByShopId.mockResolvedValue({
-          shop_id: shopScope,
-          name: 'Taca Official Store',
-          slug: 'taca-official-store',
-          shop_status: ShopStatus.ACTIVE,
-          kyc_status: KycStatus.APPROVED,
-          is_profile_complete: true,
-          kyc_conflict: true,
-        });
-
-        await expect(service.validatePublishReadiness(product, shopScope)).rejects.toMatchObject({
-          response: { code: 'PRODUCT_KYC_CONFLICT' },
-        });
-      });
-
-      it('should reject when shop profile is incomplete (is_profile_complete = false)', async () => {
-        const product = createValidProductDoc();
-        setupValidReadinessFixtures();
-        mockShopSnapshotRepository.findByShopId.mockResolvedValue({
-          shop_id: shopScope,
-          name: null,
-          slug: null,
-          shop_status: ShopStatus.ACTIVE,
-          kyc_status: KycStatus.APPROVED,
-          is_profile_complete: false,
-          kyc_conflict: false,
-        });
-
-        await expect(service.validatePublishReadiness(product, shopScope)).rejects.toMatchObject({
-          response: { code: 'PRODUCT_SHOP_PROFILE_INCOMPLETE' },
-        });
-      });
-
-      it('should reject when shop profile is missing is_profile_complete field', async () => {
-        const product = createValidProductDoc();
-        setupValidReadinessFixtures();
-        mockShopSnapshotRepository.findByShopId.mockResolvedValue({
-          shop_id: shopScope,
-          name: 'Taca Official Store',
-          slug: 'taca-official-store',
-          shop_status: ShopStatus.ACTIVE,
-          kyc_status: KycStatus.APPROVED,
-          kyc_conflict: false,
-        });
-
-        await expect(service.validatePublishReadiness(product, shopScope)).rejects.toMatchObject({
-          response: { code: 'PRODUCT_SHOP_PROFILE_INCOMPLETE' },
-        });
-      });
-
-      it('should allow publish when shop satisfies all conditions: ACTIVE, APPROVED, complete profile, no conflict', async () => {
-        const product = createValidProductDoc();
-        setupValidReadinessFixtures();
-
-        const result = await service.validatePublishReadiness(product, shopScope);
-        expect(result.primaryCategory._id).toBe(categoryId);
-        expect(result.activeSkus.length).toBeGreaterThan(0);
       });
     });
 

@@ -271,8 +271,8 @@ export class CatalogQueryService {
     const shop = shopSnapshot
       ? {
           shop_id: shopSnapshot.shop_id,
-          name: shopSnapshot.name ?? '',
-          slug: shopSnapshot.slug ?? '',
+          name: shopSnapshot.name,
+          slug: shopSnapshot.slug,
           logo_url: shopSnapshot.logo_url ?? null,
         }
       : {
@@ -527,8 +527,8 @@ export class CatalogQueryService {
         const shop = shopSnapshot
           ? {
               shop_id: shopSnapshot.shop_id,
-              name: shopSnapshot.name ?? '',
-              slug: shopSnapshot.slug ?? '',
+              name: shopSnapshot.name,
+              slug: shopSnapshot.slug,
               logo_url: shopSnapshot.logo_url ?? null,
             }
           : {

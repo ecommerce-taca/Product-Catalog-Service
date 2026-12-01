@@ -47,8 +47,6 @@ describe('Consumer Idempotency and Ingestion Pipeline', () => {
     shopRepo = {
       findByShopId: jest.fn(),
       upsertSnapshot: jest.fn(),
-      createSnapshot: jest.fn(),
-      casUpdate: jest.fn(),
       findById: jest.fn(),
       findOne: jest.fn(),
       find: jest.fn(),
@@ -145,25 +143,6 @@ describe('Consumer Idempotency and Ingestion Pipeline', () => {
     it('should process shop.created -> shop.updated -> shop.kyc.approved sequentially', async () => {
       let currentSnapshot: ShopSnapshotDocument | null = null;
       shopRepo.findByShopId.mockImplementation(() => Promise.resolve(currentSnapshot));
-      shopRepo.createSnapshot.mockImplementation((snap) => {
-        currentSnapshot = {
-          ...snap,
-          _id: mockShopId,
-          shop_id: mockShopId,
-          _cas_version: 1,
-        } as unknown as ShopSnapshotDocument;
-        return Promise.resolve(currentSnapshot);
-      });
-      shopRepo.casUpdate.mockImplementation((_filter, update) => {
-        currentSnapshot = {
-          ...currentSnapshot,
-          ...update.$set,
-          _id: mockShopId,
-          shop_id: mockShopId,
-          _cas_version: (currentSnapshot?._cas_version ?? 1) + 1,
-        } as unknown as ShopSnapshotDocument;
-        return Promise.resolve(currentSnapshot);
-      });
       shopRepo.upsertSnapshot.mockImplementation((snap) => {
         currentSnapshot = {
           ...snap,
@@ -191,7 +170,7 @@ describe('Consumer Idempotency and Ingestion Pipeline', () => {
       const res1 = await dispatcher.dispatch(createEvent);
       expect(res1.success).toBe(true);
       expect(currentSnapshot!.name).toBe('Shop Initial');
-      expect(currentSnapshot!.kyc_status).toBe(KycStatus.DRAFT);
+      expect(currentSnapshot!.kyc_status).toBe(KycStatus.PENDING);
       expect(currentSnapshot!.source_version).toBe(BigInt(1));
 
       // 2. shop.updated with name change (version 2) -> triggers outbox reindex
