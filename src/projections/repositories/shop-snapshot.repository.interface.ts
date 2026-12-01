@@ -11,4 +11,8 @@ export interface ShopSnapshotRepositoryPort extends BaseRepository<ShopSnapshotD
     snapshot: Partial<ShopSnapshot>,
     session?: ClientSession,
   ): Promise<ShopSnapshotDocument>;
+  upsertIfNewerVersion?(
+    snapshot: Partial<ShopSnapshot>,
+    session?: ClientSession,
+  ): Promise<ShopSnapshotDocument | null>;
 }

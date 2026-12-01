@@ -162,6 +162,10 @@ services:
       - MEDIA_READ_URL_TTL=3600
       # Event Broker Configuration
       - KAFKA_BROKERS=kafka:9092
+      # Auth-User Internal Snapshot Fallback
+      - AUTH_USER_SERVICE_URL=${AUTH_USER_SERVICE_URL:-http://user-service:8081}
+      - AUTH_USER_INTERNAL_TOKEN=${AUTH_USER_INTERNAL_TOKEN:-}
+      - AUTH_USER_HTTP_TIMEOUT_MS=${AUTH_USER_HTTP_TIMEOUT_MS:-2000}
     depends_on:
       mongodb:
         condition: service_healthy

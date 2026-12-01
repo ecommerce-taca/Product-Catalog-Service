@@ -224,7 +224,8 @@ export class PublishPolicyService {
     ) {
       const remote = await this.authUserClient.fetchShopSnapshot(shopScope);
       if (remote) {
-        shopSnapshot = await this.shopSnapshotRepository.upsertSnapshot({
+        const remoteVersion = BigInt(remote.version ?? 1);
+        const snapshotPayload = {
           _id: remote.shop_id,
           shop_id: remote.shop_id,
           name: remote.name || shopSnapshot?.name || `Shop ${shopScope.substring(0, 8)}`,
@@ -232,10 +233,23 @@ export class PublishPolicyService {
           logo_url: remote.logo_url ?? shopSnapshot?.logo_url ?? null,
           shop_status: remote.status || ShopStatus.ACTIVE,
           kyc_status: remote.kyc_status,
-          source_version: BigInt(remote.version ?? 1),
+          source_version: remoteVersion,
           source_event_id: `http-sync-${uuidv7()}`,
           updated_at: remote.updated_at ? new Date(remote.updated_at) : new Date(),
-        });
+        };
+
+        if (typeof this.shopSnapshotRepository.upsertIfNewerVersion === 'function') {
+          shopSnapshot = await this.shopSnapshotRepository.upsertIfNewerVersion(snapshotPayload);
+        } else {
+          const canOverwrite =
+            !shopSnapshot ||
+            shopSnapshot.source_version < remoteVersion ||
+            (shopSnapshot.source_version === remoteVersion &&
+              shopSnapshot.kyc_status === KycStatus.PENDING);
+          if (canOverwrite) {
+            shopSnapshot = await this.shopSnapshotRepository.upsertSnapshot(snapshotPayload);
+          }
+        }
       }
     }
     if (!shopSnapshot || shopSnapshot.kyc_status !== KycStatus.APPROVED) {
