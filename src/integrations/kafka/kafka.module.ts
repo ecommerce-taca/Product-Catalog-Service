@@ -6,6 +6,6 @@ import { KafkaConsumerService } from './kafka-consumer.service';
 @Global()
 @Module({
   providers: [DeadLetterTopicService, KafkaEventDispatcher, KafkaConsumerService],
-  exports: [DeadLetterTopicService, KafkaEventDispatcher],
+  exports: [DeadLetterTopicService, KafkaEventDispatcher, KafkaConsumerService],
 })
 export class KafkaModule {}

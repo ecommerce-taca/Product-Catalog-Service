@@ -10,6 +10,7 @@ import { AuditModule } from '../audit/audit.module';
 import { DatabaseModule } from '../database/database.module';
 import { PublishPolicyService } from './services/publish-policy.service';
 import { SellerPublishController } from './controllers/seller-publish.controller';
+import { AuthUserClientService } from '../integrations/auth-user/auth-user-client.service';
 
 @Module({
   imports: [
@@ -24,7 +25,7 @@ import { SellerPublishController } from './controllers/seller-publish.controller
     DatabaseModule,
   ],
   controllers: [SellerPublishController],
-  providers: [PublishPolicyService],
+  providers: [PublishPolicyService, AuthUserClientService],
   exports: [PublishPolicyService],
 })
 export class PublishPolicyModule {}

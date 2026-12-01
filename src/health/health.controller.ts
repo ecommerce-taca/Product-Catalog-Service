@@ -1,4 +1,5 @@
-import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, Get, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { KafkaConsumerService } from '../integrations/kafka/kafka-consumer.service';
 import { InjectConnection } from '@nestjs/mongoose';
 import { Connection } from 'mongoose';
 import { Public } from '../common/decorators/public.decorator';
@@ -11,7 +12,10 @@ export interface HealthResponse {
 
 @Controller('health')
 export class HealthController {
-  constructor(@InjectConnection() private readonly connection: Connection) {}
+  constructor(
+    @InjectConnection() private readonly connection: Connection,
+    @Optional() private readonly kafkaConsumer?: KafkaConsumerService,
+  ) {}
 
   @Get('live')
   @Public()
@@ -61,14 +65,27 @@ export class HealthController {
       }
       const latency_ms = Date.now() - startTime;
 
+      const checks: Record<string, unknown> = {
+        database: {
+          status: 'UP',
+          latency_ms,
+        },
+      };
+      if (this.kafkaConsumer) {
+        const k = this.kafkaConsumer.getStatus();
+        checks.kafka = {
+          status: !k.enabled
+            ? 'DISABLED'
+            : k.connected && k.missingTopics.length === 0
+              ? 'UP'
+              : 'DEGRADED',
+          subscribed_topics: k.subscribedTopics,
+          missing_topics: k.missingTopics,
+        };
+      }
       return {
         status: 'UP',
-        checks: {
-          database: {
-            status: 'UP',
-            latency_ms,
-          },
-        },
+        checks,
       };
     } catch (error) {
       const err = error as Error;

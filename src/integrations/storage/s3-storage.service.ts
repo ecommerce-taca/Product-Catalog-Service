@@ -38,8 +38,9 @@ export class S3StorageService {
   readonly endpoint?: string;
   readonly forcePathStyle: boolean;
   readonly signedUrlTtl: number;
+  readonly readUrlTtl: number;
+  readonly signReadUrls: boolean;
   readonly publicBaseUrl?: string;
-  readonly publicEndpoint?: string;
   readonly verifyAttempts: number;
   readonly verifyRetryDelayMs: number;
 
@@ -51,13 +52,16 @@ export class S3StorageService {
     this.secretAccessKey =
       config?.secretAccessKey || process.env.AWS_SECRET_ACCESS_KEY || 'minioadmin';
     this.endpoint = config?.endpoint || process.env.AWS_S3_ENDPOINT || 'http://localhost:9000';
-    this.publicEndpoint =
-      config?.publicEndpoint || process.env.AWS_S3_PUBLIC_ENDPOINT;
     this.forcePathStyle = config?.forcePathStyle ?? process.env.AWS_S3_FORCE_PATH_STYLE === 'true';
     this.signedUrlTtl =
       config?.signedUrlTtl || parseInt(process.env.MEDIA_SIGNED_URL_TTL || '600', 10);
     this.publicBaseUrl =
       config?.publicBaseUrl || process.env.CDN_BASE_URL || process.env.AWS_S3_PUBLIC_URL;
+    this.readUrlTtl = config?.readUrlTtl || parseInt(process.env.MEDIA_READ_URL_TTL || '3600', 10);
+    const signReadUrlsEnv = process.env.MEDIA_SIGN_READ_URLS;
+    this.signReadUrls =
+      config?.signReadUrls ??
+      (signReadUrlsEnv !== undefined ? signReadUrlsEnv === 'true' : !this.publicBaseUrl);
     this.verifyAttempts = Math.max(1, config?.verifyAttempts ?? 4);
     this.verifyRetryDelayMs = Math.max(0, config?.verifyRetryDelayMs ?? 500);
 
@@ -70,37 +74,6 @@ export class S3StorageService {
       endpoint: this.endpoint,
       forcePathStyle: this.forcePathStyle,
     });
-  }
-
-  /**
-   * Resolves the browser-facing S3/MinIO endpoint and Host header for presigned URLs.
-   * Ensures Docker-internal hostnames (e.g. minio:9000) are never leaked to browser URLs,
-   * and strips any bucket suffix from the public URL base to prevent duplicate bucket paths.
-   */
-  getBrowserSigningEndpoint(): { origin: string; host: string } {
-    let rawEndpoint =
-      this.publicEndpoint ||
-      process.env.AWS_S3_PUBLIC_ENDPOINT ||
-      process.env.AWS_S3_PUBLIC_URL ||
-      this.endpoint ||
-      'http://localhost:9000';
-
-    if (!rawEndpoint.startsWith('http://') && !rawEndpoint.startsWith('https://')) {
-      rawEndpoint = `https://${rawEndpoint}`;
-    }
-
-    const urlObj = new URL(rawEndpoint);
-    let host = urlObj.host;
-    let origin = urlObj.origin;
-
-    // Never use Docker-internal 'minio' hostname for browser access
-    if (host.startsWith('minio:') || host === 'minio') {
-      const port = urlObj.port || '9000';
-      host = `localhost:${port}`;
-      origin = `${urlObj.protocol}//${host}`;
-    }
-
-    return { origin, host };
   }
 
   /**
@@ -121,7 +94,12 @@ export class S3StorageService {
     const cleanKey = objectKey.replace(/^\//, '');
     const credential = `${this.accessKeyId}/${dateStamp}/${this.region}/s3/aws4_request`;
 
-    const { origin, host } = this.getBrowserSigningEndpoint();
+    let endpointUrl = this.endpoint || 'https://s3.amazonaws.com';
+    if (!endpointUrl.startsWith('http://') && !endpointUrl.startsWith('https://')) {
+      endpointUrl = `https://${endpointUrl}`;
+    }
+    const urlObj = new URL(endpointUrl);
+    const host = urlObj.host;
 
     let canonicalUri: string;
     if (this.forcePathStyle) {
@@ -166,7 +144,7 @@ export class S3StorageService {
     const signingKey = this.getSignatureKey(this.secretAccessKey, dateStamp, this.region, 's3');
     const signature = crypto.createHmac('sha256', signingKey).update(stringToSign).digest('hex');
 
-    const uploadUrl = `${origin}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signature}`;
+    const uploadUrl = `${urlObj.origin}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signature}`;
 
     return {
       uploadUrl,
@@ -176,22 +154,26 @@ export class S3StorageService {
 
   /**
    * Generates an AWS SigV4 Presigned GET URL for downloading objects directly from S3/MinIO.
-   * Uses MEDIA_SIGNED_URL_TTL (default 600s).
+   * TTL defaults to 1800s (30 minutes).
    */
   async generatePresignedDownloadUrl(
     objectKey: string,
-    ttlSeconds?: number,
+    ttlSeconds = 1800,
   ): Promise<PresignedDownloadResult> {
     const now = new Date();
     const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
     const dateStamp = amzDate.substring(0, 8);
-    const ttl = ttlSeconds ?? this.signedUrlTtl;
-    const expiresAt = new Date(now.getTime() + ttl * 1000);
+    const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
 
     const cleanKey = objectKey.replace(/^\//, '');
     const credential = `${this.accessKeyId}/${dateStamp}/${this.region}/s3/aws4_request`;
 
-    const { origin, host } = this.getBrowserSigningEndpoint();
+    let endpointUrl = this.endpoint || 'https://s3.amazonaws.com';
+    if (!endpointUrl.startsWith('http://') && !endpointUrl.startsWith('https://')) {
+      endpointUrl = `https://${endpointUrl}`;
+    }
+    const urlObj = new URL(endpointUrl);
+    const host = urlObj.host;
 
     let canonicalUri: string;
     if (this.forcePathStyle) {
@@ -204,7 +186,7 @@ export class S3StorageService {
       'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
       'X-Amz-Credential': credential,
       'X-Amz-Date': amzDate,
-      'X-Amz-Expires': ttl.toString(),
+      'X-Amz-Expires': ttlSeconds.toString(),
       'X-Amz-SignedHeaders': 'host',
     };
 
@@ -236,21 +218,12 @@ export class S3StorageService {
     const signingKey = this.getSignatureKey(this.secretAccessKey, dateStamp, this.region, 's3');
     const signature = crypto.createHmac('sha256', signingKey).update(stringToSign).digest('hex');
 
-    const downloadUrl = `${origin}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signature}`;
+    const downloadUrl = `${urlObj.origin}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signature}`;
 
     return {
       downloadUrl,
       expiresAt,
     };
-  }
-
-  /**
-   * Generates a presigned GET URL for downloading or viewing an object.
-   * Uses MEDIA_SIGNED_URL_TTL (default 600s).
-   */
-  async getPresignedGetUrl(objectKey: string, ttlSeconds?: number): Promise<string> {
-    const { downloadUrl } = await this.generatePresignedDownloadUrl(objectKey, ttlSeconds);
-    return downloadUrl;
   }
 
   /**
@@ -431,6 +404,19 @@ export class S3StorageService {
       this.logger.warn(`Failed to verify object upload for key=${objectKey}: ${errMsg}`);
       return { verified: false };
     }
+  }
+
+  /**
+   * Resolves a browser-accessible read URL for a media object key.
+   * Uses CDN/public proxy URL when configured; otherwise signs an AWS SigV4
+   * Presigned GET URL so private S3/MinIO buckets do not return 403 Forbidden.
+   */
+  async resolveMediaUrl(objectKey: string): Promise<string> {
+    if (this.signReadUrls) {
+      const { downloadUrl } = await this.generatePresignedDownloadUrl(objectKey, this.readUrlTtl);
+      return downloadUrl;
+    }
+    return this.getPublicUrl(objectKey);
   }
 
   /**

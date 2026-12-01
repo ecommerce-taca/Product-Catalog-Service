@@ -296,8 +296,8 @@ export class CatalogQueryService {
       readyMedia.map(async (m) => ({
         media_id: String(m._id),
         url:
-          typeof this.s3StorageService.getPresignedGetUrl === 'function'
-            ? await this.s3StorageService.getPresignedGetUrl(m.object_key)
+          typeof this.s3StorageService.resolveMediaUrl === 'function'
+            ? await this.s3StorageService.resolveMediaUrl(m.object_key)
             : this.s3StorageService.getPublicUrl(m.object_key),
         content_type: m.content_type,
         is_cover: m.is_cover,
@@ -549,102 +549,97 @@ export class CatalogQueryService {
           });
 
         const coverMediaItem = readyMedia.find((m) => m.is_cover) || readyMedia[0] || null;
-        let coverMediaUrl: string | null = null;
-        if (coverMediaItem) {
-          coverMediaUrl =
-            typeof this.s3StorageService.getPresignedGetUrl === 'function'
-              ? await this.s3StorageService.getPresignedGetUrl(coverMediaItem.object_key)
-              : this.s3StorageService.getPublicUrl(coverMediaItem.object_key);
-        }
-        const coverMedia =
-          coverMediaItem && coverMediaUrl
-            ? {
-                media_id: String(coverMediaItem._id),
-                url: coverMediaUrl,
-                content_type: coverMediaItem.content_type,
-              }
-            : null;
-
-      const pProjections = projectionMap.get(productId) || [];
-      let stockDisplayStatus: StockDisplayStatus = 'UNKNOWN';
-      let latestAsOf: string | null = null;
-
-      if (pProjections.length > 0) {
-        const now = Date.now();
-        let totalAvailable = 0;
-        let hasStale = false;
-        let hasLowStock = false;
-        let allOutOfStock = true;
-
-        for (const proj of pProjections) {
-          const asOfDate = proj.as_of ? new Date(proj.as_of) : null;
-          if (asOfDate) {
-            if (!latestAsOf || asOfDate.toISOString() > latestAsOf) {
-              latestAsOf = asOfDate.toISOString();
+        const coverMedia = coverMediaItem
+          ? {
+              media_id: String(coverMediaItem._id),
+              url:
+                typeof this.s3StorageService.resolveMediaUrl === 'function'
+                  ? await this.s3StorageService.resolveMediaUrl(coverMediaItem.object_key)
+                  : this.s3StorageService.getPublicUrl(coverMediaItem.object_key),
+              content_type: coverMediaItem.content_type,
             }
-            if (now - asOfDate.getTime() > 60000) {
+          : null;
+
+        const pProjections = projectionMap.get(productId) || [];
+        let stockDisplayStatus: StockDisplayStatus = 'UNKNOWN';
+        let latestAsOf: string | null = null;
+
+        if (pProjections.length > 0) {
+          const now = Date.now();
+          let totalAvailable = 0;
+          let hasStale = false;
+          let hasLowStock = false;
+          let allOutOfStock = true;
+
+          for (const proj of pProjections) {
+            const asOfDate = proj.as_of ? new Date(proj.as_of) : null;
+            if (asOfDate) {
+              if (!latestAsOf || asOfDate.toISOString() > latestAsOf) {
+                latestAsOf = asOfDate.toISOString();
+              }
+              if (now - asOfDate.getTime() > 60000) {
+                hasStale = true;
+              }
+            }
+
+            if (proj.stock_status === 'STALE' || (proj as any).status === 'STALE') {
               hasStale = true;
             }
+
+            const qty = Number(proj.available_qty_snapshot ?? 0);
+            totalAvailable += qty;
+
+            if (proj.stock_status !== 'OUT_OF_STOCK' && qty > 0) {
+              allOutOfStock = false;
+            }
+
+            if (proj.stock_status === 'LOW_STOCK') {
+              hasLowStock = true;
+            }
           }
 
-          if (proj.stock_status === 'STALE' || (proj as any).status === 'STALE') {
-            hasStale = true;
-          }
-
-          const qty = Number(proj.available_qty_snapshot ?? 0);
-          totalAvailable += qty;
-
-          if (proj.stock_status !== 'OUT_OF_STOCK' && qty > 0) {
-            allOutOfStock = false;
-          }
-
-          if (proj.stock_status === 'LOW_STOCK') {
-            hasLowStock = true;
+          if (hasStale) {
+            stockDisplayStatus = 'STALE';
+          } else if (allOutOfStock || totalAvailable === 0) {
+            stockDisplayStatus = 'OUT_OF_STOCK';
+          } else if (totalAvailable <= 5 || hasLowStock) {
+            stockDisplayStatus = 'LOW_STOCK';
+          } else {
+            stockDisplayStatus = 'IN_STOCK';
           }
         }
 
-        if (hasStale) {
-          stockDisplayStatus = 'STALE';
-        } else if (allOutOfStock || totalAvailable === 0) {
-          stockDisplayStatus = 'OUT_OF_STOCK';
-        } else if (totalAvailable <= 5 || hasLowStock) {
-          stockDisplayStatus = 'LOW_STOCK';
-        } else {
-          stockDisplayStatus = 'IN_STOCK';
-        }
-      }
+        const taxRateBps = product.primary_category_id
+          ? (taxRateMap.get(product.primary_category_id) ?? null)
+          : null;
 
-      const taxRateBps = product.primary_category_id
-        ? (taxRateMap.get(product.primary_category_id) ?? null)
-        : null;
+        const price = {
+          base_price: Number(product.price_summary?.base_price ?? 0),
+          sale_price: Number(product.price_summary?.sale_price ?? 0),
+          currency: product.price_summary?.currency || 'VND',
+        };
 
-      const price = {
-        base_price: Number(product.price_summary?.base_price ?? 0),
-        sale_price: Number(product.price_summary?.sale_price ?? 0),
-        currency: product.price_summary?.currency || 'VND',
-      };
+        const ratingSummary = {
+          avg: product.rating_summary?.avg ?? null,
+          count: product.rating_summary?.count ?? 0,
+        };
 
-      const ratingSummary = {
-        avg: product.rating_summary?.avg ?? null,
-        count: product.rating_summary?.count ?? 0,
-      };
-
-      return {
-        product_id: productId,
-        shop,
-        primary_category_id: product.primary_category_id,
-        tax_rate_bps: taxRateBps,
-        title: product.title,
-        slug: product.slug,
-        price,
-        cover_media: coverMedia,
-        rating_summary: ratingSummary,
-        stock_display: {
-          status: stockDisplayStatus,
-          as_of: latestAsOf,
-        },
-      };
-    }),
-  );
-}
+        return {
+          product_id: productId,
+          shop,
+          primary_category_id: product.primary_category_id,
+          tax_rate_bps: taxRateBps,
+          title: product.title,
+          slug: product.slug,
+          price,
+          cover_media: coverMedia,
+          rating_summary: ratingSummary,
+          stock_display: {
+            status: stockDisplayStatus,
+            as_of: latestAsOf,
+          },
+        };
+      }),
+    );
+  }
 }
