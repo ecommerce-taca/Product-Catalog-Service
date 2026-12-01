@@ -158,6 +158,8 @@ services:
       - AWS_S3_PUBLIC_URL=http://localhost:9000/taca-product-media-prod
       - AWS_S3_FORCE_PATH_STYLE=true
       - MEDIA_SIGNED_URL_TTL=600
+      - MEDIA_SIGN_READ_URLS=true
+      - MEDIA_READ_URL_TTL=3600
       # Event Broker Configuration
       - KAFKA_BROKERS=kafka:9092
     depends_on:
