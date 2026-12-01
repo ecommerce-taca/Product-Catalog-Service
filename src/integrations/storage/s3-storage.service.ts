@@ -55,9 +55,7 @@ export class S3StorageService {
     this.endpoint =
       config?.endpoint?.trim() || process.env.AWS_S3_ENDPOINT?.trim() || 'http://localhost:9000';
     this.publicEndpoint =
-      config?.publicEndpoint?.trim() ||
-      process.env.AWS_S3_PUBLIC_ENDPOINT?.trim() ||
-      this.endpoint;
+      config?.publicEndpoint?.trim() || process.env.AWS_S3_PUBLIC_ENDPOINT?.trim() || this.endpoint;
     this.forcePathStyle = config?.forcePathStyle ?? process.env.AWS_S3_FORCE_PATH_STYLE === 'true';
     this.signedUrlTtl =
       config?.signedUrlTtl || parseInt(process.env.MEDIA_SIGNED_URL_TTL || '600', 10);
