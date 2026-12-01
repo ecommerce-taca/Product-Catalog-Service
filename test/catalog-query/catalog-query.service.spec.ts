@@ -58,6 +58,13 @@ describe('CatalogQueryService', () => {
 
   const mockS3StorageService = {
     getPublicUrl: jest.fn((key: string) => `https://cdn.example.com/${key}`),
+    getPresignedGetUrl: jest.fn(
+      async (key: string) => `https://cdn.example.com/${key}?X-Amz-Signature=mock-sig`,
+    ),
+    generatePresignedDownloadUrl: jest.fn(async (key: string) => ({
+      downloadUrl: `https://cdn.example.com/${key}?X-Amz-Signature=mock-sig`,
+      expiresAt: new Date(Date.now() + 600000),
+    })),
   };
 
   const sampleProduct = {

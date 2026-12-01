@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { KycStatus } from '../../database/schemas/shop-snapshot.schema';
 
 export interface RemoteShopSnapshot {
   shop_id: string;
@@ -57,7 +58,12 @@ export class AuthUserClientService {
 
       const json = (await response.json()) as { data?: RemoteShopSnapshot } | RemoteShopSnapshot;
       const data = 'data' in json && json.data ? json.data : (json as RemoteShopSnapshot);
-      if (!data?.shop_id || !data?.kyc_status) {
+      if (
+        !data?.shop_id ||
+        !data?.kyc_status ||
+        !Object.values(KycStatus).includes(data.kyc_status as KycStatus)
+      ) {
+        this.logger.warn(`Auth-User internal snapshot returned invalid payload for shop=${shopId}`);
         return null;
       }
       return data;

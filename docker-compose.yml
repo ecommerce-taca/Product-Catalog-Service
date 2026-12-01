@@ -60,7 +60,7 @@ services:
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ['CMD-SHELL', 'wget -q --spider http://localhost:9000/minio/health/live || exit 1']
+      test: ['CMD', 'mc', 'ready', 'local']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -72,6 +72,7 @@ services:
   # Phục vụ Ingestion Projections và CDC Outbox Event Bus
   # ==============================================================================
   kafka:
+    profiles: ["standalone-kafka"]
     image: apache/kafka:3.9.0
     container_name: product-catalog-kafka
     ports:
@@ -100,6 +101,7 @@ services:
     restart: unless-stopped
 
   kafka-init:
+    profiles: ["standalone-kafka"]
     image: apache/kafka:3.9.0
     container_name: product-catalog-kafka-init
     restart: 'no'
@@ -113,6 +115,7 @@ services:
       /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic inventory.events.v1 --partitions 3 --replication-factor 1;
       /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic auth.events.v1 --partitions 3 --replication-factor 1;
       /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic rating.events.v1 --partitions 3 --replication-factor 1;
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic shop.events.v1 --partitions 3 --replication-factor 1;
       /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic product-catalog.events.dlq.v1 --partitions 3 --replication-factor 1;
       /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic product.events.v1 --partitions 3 --replication-factor 1;
       /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic sku.events.v1 --partitions 3 --replication-factor 1;
@@ -132,10 +135,11 @@ services:
     container_name: product-catalog-service
     restart: unless-stopped
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000'
     environment:
       - NODE_ENV=development
       - PORT=3000
+      - ACTOR_CONTEXT_PROXY_SECRET=${ACTOR_CONTEXT_PROXY_SECRET:?Set ACTOR_CONTEXT_PROXY_SECRET in .env}
       - GLOBAL_PREFIX=api/v1
       # Database Configuration
       - MONGODB_URI=mongodb://mongodb:27017/product_catalog?replicaSet=rs0
@@ -150,11 +154,18 @@ services:
       - AWS_SECRET_ACCESS_KEY=minioadmin
       - AWS_S3_BUCKET=taca-product-media-prod
       - AWS_S3_ENDPOINT=http://minio:9000
-      - AWS_S3_PUBLIC_URL=http://localhost:9000
+      - AWS_S3_PUBLIC_ENDPOINT=http://localhost:9000
+      - AWS_S3_PUBLIC_URL=http://localhost:9000/taca-product-media-prod
       - AWS_S3_FORCE_PATH_STYLE=true
       - MEDIA_SIGNED_URL_TTL=600
+      - MEDIA_SIGN_READ_URLS=true
+      - MEDIA_READ_URL_TTL=3600
       # Event Broker Configuration
-      - KAFKA_BROKERS=kafka:29092
+      - KAFKA_BROKERS=kafka:9092
+      # Auth-User Internal Snapshot Fallback
+      - AUTH_USER_SERVICE_URL=${AUTH_USER_SERVICE_URL:-http://user-service:8081}
+      - AUTH_USER_INTERNAL_TOKEN=${AUTH_USER_INTERNAL_TOKEN:-}
+      - AUTH_USER_HTTP_TIMEOUT_MS=${AUTH_USER_HTTP_TIMEOUT_MS:-2000}
     depends_on:
       mongodb:
         condition: service_healthy
@@ -162,10 +173,9 @@ services:
         condition: service_completed_successfully
       minio:
         condition: service_healthy
-      kafka:
-        condition: service_healthy
-      kafka-init:
-        condition: service_completed_successfully
+    networks:
+      - default
+      - auth_user_net
     profiles:
       - app
       - full
@@ -177,3 +187,10 @@ volumes:
     name: product-catalog-minio-data
   kafka_data:
     name: product-catalog-kafka-data
+
+networks:
+  default:
+    name: product-catalog-service_default
+  auth_user_net:
+    name: auth-user_default
+    external: true

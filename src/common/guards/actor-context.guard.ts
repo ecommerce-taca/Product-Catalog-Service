@@ -11,10 +11,15 @@ import { ActorContext } from '../context/actor-context.interface';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 import { PERMISSIONS_KEY } from '../decorators/permissions.decorator';
+import { ConfigService } from '@nestjs/config';
+import { timingSafeEqual } from 'node:crypto';
 
 @Injectable()
 export class ActorContextGuard implements CanActivate {
-  constructor(private readonly reflector: Reflector) {}
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly configService?: ConfigService,
+  ) {}
 
   canActivate(context: ExecutionContext): boolean {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
@@ -23,6 +28,12 @@ export class ActorContextGuard implements CanActivate {
     ]);
 
     const request = context.switchToHttp().getRequest<Request>();
+    if (!isPublic && !this.isTrustedProxyRequest(request)) {
+      throw new UnauthorizedException({
+        code: 'UNAUTHORIZED',
+        message: 'Direct access to protected catalog endpoints is not allowed.',
+      });
+    }
     const actor = this.extractActorContext(request);
     request.actor = actor;
 
@@ -106,5 +117,23 @@ export class ActorContextGuard implements CanActivate {
       shopScope,
       isAuthenticated: Boolean(userId),
     };
+  }
+
+  private isTrustedProxyRequest(request: Request): boolean {
+    const expectedSecret =
+      this.configService?.get<string>('ACTOR_CONTEXT_PROXY_SECRET') ||
+      process.env.ACTOR_CONTEXT_PROXY_SECRET;
+    const suppliedSecret = request.headers['x-taca-local-proxy-secret'];
+
+    if (!expectedSecret || typeof suppliedSecret !== 'string') {
+      return false;
+    }
+
+    const expectedBuffer = Buffer.from(expectedSecret);
+    const suppliedBuffer = Buffer.from(suppliedSecret);
+    return (
+      expectedBuffer.length === suppliedBuffer.length &&
+      timingSafeEqual(expectedBuffer, suppliedBuffer)
+    );
   }
 }

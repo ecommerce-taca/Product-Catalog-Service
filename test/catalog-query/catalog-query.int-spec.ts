@@ -291,6 +291,13 @@ describe('Catalog Query & Batch Hydration Integration Spec [TEST-B08]', () => {
 
   const mockS3StorageService = {
     getPublicUrl: jest.fn((key: string) => `https://cdn.taca.test/${key}`),
+    getPresignedGetUrl: jest.fn(
+      async (key: string) => `https://cdn.taca.test/${key}?X-Amz-Signature=mock-sig`,
+    ),
+    generatePresignedDownloadUrl: jest.fn(async (key: string) => ({
+      downloadUrl: `https://cdn.taca.test/${key}?X-Amz-Signature=mock-sig`,
+      expiresAt: new Date(Date.now() + 600000),
+    })),
   };
 
   // Test Fixtures
@@ -451,6 +458,17 @@ describe('Catalog Query & Batch Hydration Integration Spec [TEST-B08]', () => {
     }).compile();
 
     app = moduleRef.createNestApplication();
+    process.env.ACTOR_CONTEXT_PROXY_SECRET = 'test-local-proxy-secret';
+    app.use(
+      (
+        req: { headers: Record<string, string | string[] | undefined> },
+        _res: unknown,
+        next: () => void,
+      ) => {
+        req.headers['x-taca-local-proxy-secret'] = 'test-local-proxy-secret';
+        next();
+      },
+    );
     const reflector = app.get(Reflector);
     app.useGlobalGuards(new ActorContextGuard(reflector));
     app.useGlobalInterceptors(new ResponseEnvelopeInterceptor(reflector));
