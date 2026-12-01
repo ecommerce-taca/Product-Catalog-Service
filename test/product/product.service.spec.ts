@@ -311,6 +311,10 @@ describe('ProductService', () => {
 
     it('should return presigned GET URLs for seller media when storageService is provided', async () => {
       const mockStorage = {
+        resolveMediaUrl: jest.fn(
+          async (key: string) =>
+            `http://localhost:9000/taca-product-media-prod/${key}?X-Amz-Signature=mock-sig`,
+        ),
         getPresignedGetUrl: jest.fn(
           async (key: string) =>
             `http://localhost:9000/taca-product-media-prod/${key}?X-Amz-Signature=mock-sig`,
@@ -364,7 +368,7 @@ describe('ProductService', () => {
       const result = await serviceWithStorage.getSellerProductDetail(actorShopId, 'prod-01');
       expect(result.media).toHaveLength(1);
       expect(result.media[0].url).toContain('X-Amz-Signature=mock-sig');
-      expect(mockStorage.getPresignedGetUrl).toHaveBeenCalledWith(
+      expect(mockStorage.resolveMediaUrl).toHaveBeenCalledWith(
         'products/shop-1/product-1/media-01.jpg',
       );
     });
