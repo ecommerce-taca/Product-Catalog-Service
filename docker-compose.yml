@@ -180,6 +180,40 @@ services:
       - app
       - full
 
+  # ==============================================================================
+  # 5. CDC / OUTBOX RELAY: Debezium Kafka Connect (MongoDB -> Shared Kafka)
+  # ==============================================================================
+  kafka-connect:
+    image: quay.io/debezium/connect:2.7.3.Final
+    container_name: product-catalog-kafka-connect
+    restart: unless-stopped
+    ports:
+      - '8083:8083'
+    environment:
+      - BOOTSTRAP_SERVERS=kafka:9092
+      - GROUP_ID=product-catalog-connect-group
+      - CONFIG_STORAGE_TOPIC=product_catalog.connect_configs
+      - OFFSET_STORAGE_TOPIC=product_catalog.connect_offsets
+      - STATUS_STORAGE_TOPIC=product_catalog.connect_statuses
+      - CONFIG_STORAGE_REPLICATION_FACTOR=1
+      - OFFSET_STORAGE_REPLICATION_FACTOR=1
+      - STATUS_STORAGE_REPLICATION_FACTOR=1
+      - KEY_CONVERTER=org.apache.kafka.connect.storage.StringConverter
+      - VALUE_CONVERTER=org.apache.kafka.connect.json.JsonConverter
+      - KEY_CONVERTER_SCHEMAS_ENABLE=false
+      - VALUE_CONVERTER_SCHEMAS_ENABLE=false
+      - CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE=false
+      - CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE=false
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - default
+      - auth_user_net
+    profiles:
+      - cdc
+      - full
+
 volumes:
   mongo_data:
     name: product-catalog-mongo-data
