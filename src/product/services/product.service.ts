@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   forwardRef,
   Optional,
@@ -11,6 +12,11 @@ import {
 import sanitizeHtml from 'sanitize-html';
 import { v7 as uuidv7 } from 'uuid';
 import { ProductPriceSummary, ProductStatus } from '../../database/schemas/product.schema';
+import {
+  MediaScope,
+  MediaStatus,
+  ProductMediaDocument,
+} from '../../database/schemas/product-media.schema';
 import { AttributeScopeType } from '../../database/schemas/attribute-definition.schema';
 import { CategoryStatus } from '../../database/schemas/category.schema';
 import { AggregateType } from '../../database/schemas/outbox-event.schema';
@@ -48,6 +54,8 @@ const STRICT_SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
 
 @Injectable()
 export class ProductService {
+  private readonly logger = new Logger(ProductService.name);
+
   constructor(
     @Inject('ProductRepositoryPort')
     private readonly productRepository: ProductRepositoryPort,
@@ -183,25 +191,48 @@ export class ProductService {
     }
 
     const { items, total } = await this.productRepository.findSellerProducts(actorShopId, query);
+    const productIds = items.map((p) => String(p._id));
 
-    const skuCounts = await Promise.all(
-      items.map((p) => this.skuRepository.count({ product_id: p._id })),
-    );
+    const [skuCounts, allMedia] = await Promise.all([
+      Promise.all(items.map((p) => this.skuRepository.count({ product_id: p._id }))),
+      this.fetchMediaForProducts(productIds),
+    ]);
+
+    const mediaByProduct = new Map<string, ProductMediaDocument[]>();
+    for (const media of allMedia) {
+      const pid = String(media.product_id);
+      const list = mediaByProduct.get(pid);
+      if (list) {
+        list.push(media);
+      } else {
+        mediaByProduct.set(pid, [media]);
+      }
+    }
+
+    const urlCache = new Map<string, Promise<string | null>>();
 
     const page = query.page && query.page > 0 ? Number(query.page) : 1;
     const size = query.size && query.size > 0 ? Math.min(Number(query.size), 100) : 20;
 
-    const data = items.map((p, idx) => ({
-      product_id: p._id,
-      title: p.title,
-      slug: p.slug,
-      status: p.status,
-      primary_category_id: p.primary_category_id || null,
-      price_summary: p.price_summary ?? null,
-      sku_count: skuCounts[idx] || 0,
-      cover_media: null,
-      updated_at: p.updated_at,
-    }));
+    const data = await Promise.all(
+      items.map(async (p, idx) => {
+        const productId = String(p._id);
+        const coverMediaItem = this.selectCoverMedia(mediaByProduct.get(productId) || []);
+        const coverMedia = await this.resolveCoverMedia(coverMediaItem, urlCache);
+
+        return {
+          product_id: p._id,
+          title: p.title,
+          slug: p.slug,
+          status: p.status,
+          primary_category_id: p.primary_category_id || null,
+          price_summary: p.price_summary ?? null,
+          sku_count: skuCounts[idx] || 0,
+          cover_media: coverMedia,
+          updated_at: p.updated_at,
+        };
+      }),
+    );
 
     return {
       data,
@@ -211,6 +242,92 @@ export class ProductService {
         total,
         total_pages: Math.ceil(total / size) || 1,
       },
+    };
+  }
+
+  private async fetchMediaForProducts(productIds: string[]): Promise<ProductMediaDocument[]> {
+    if (productIds.length === 0 || !this.mediaRepository) {
+      return [];
+    }
+    try {
+      if (typeof this.mediaRepository.findByProductIds === 'function') {
+        return await this.mediaRepository.findByProductIds(productIds);
+      }
+      const perProduct = await Promise.all(
+        productIds.map((id) => this.mediaRepository.findByProductId(id)),
+      );
+      return perProduct.flat();
+    } catch (error: unknown) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Failed to load media for seller product list: ${errMsg}`);
+      return [];
+    }
+  }
+
+  private selectCoverMedia(mediaItems: ProductMediaDocument[]): ProductMediaDocument | null {
+    const readyMedia = mediaItems
+      .filter(
+        (m) =>
+          m.status === MediaStatus.READY &&
+          typeof m.object_key === 'string' &&
+          m.object_key.trim().length > 0,
+      )
+      .sort((a, b) => {
+        if (a.is_cover && !b.is_cover) return -1;
+        if (!a.is_cover && b.is_cover) return 1;
+        const aIsSpu = a.scope !== MediaScope.SKU;
+        const bIsSpu = b.scope !== MediaScope.SKU;
+        if (aIsSpu && !bIsSpu) return -1;
+        if (!aIsSpu && bIsSpu) return 1;
+        if ((a.sort_order ?? 0) !== (b.sort_order ?? 0)) {
+          return (a.sort_order ?? 0) - (b.sort_order ?? 0);
+        }
+        return new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime();
+      });
+
+    return readyMedia.find((m) => m.is_cover) || readyMedia[0] || null;
+  }
+
+  private async resolveCoverMedia(
+    coverMediaItem: ProductMediaDocument | null,
+    urlCache: Map<string, Promise<string | null>>,
+  ): Promise<{ media_id: string; url: string } | null> {
+    if (!coverMediaItem || !this.storageService) {
+      return null;
+    }
+
+    const objectKey = coverMediaItem.object_key.trim();
+    let urlPromise = urlCache.get(objectKey);
+
+    if (!urlPromise) {
+      urlPromise = (async () => {
+        try {
+          if (typeof this.storageService?.resolveMediaUrl === 'function') {
+            return await this.storageService.resolveMediaUrl(objectKey);
+          }
+          if (typeof this.storageService?.getPresignedGetUrl === 'function') {
+            return await this.storageService.getPresignedGetUrl(objectKey);
+          }
+          return null;
+        } catch (error: unknown) {
+          const errMsg = error instanceof Error ? error.message : String(error);
+          this.logger.warn(
+            `Failed to resolve presigned URL for media ${String(coverMediaItem._id)} (${objectKey}): ${errMsg}`,
+          );
+          return null;
+        }
+      })();
+      urlCache.set(objectKey, urlPromise);
+    }
+
+    const url = await urlPromise;
+    if (!url) {
+      return null;
+    }
+
+    return {
+      media_id: String(coverMediaItem._id),
+      url,
     };
   }
 
