@@ -6,7 +6,7 @@
     "topic.prefix": "cdc",
     "collection.include.list": "product_catalog.outbox_events",
     "capture.mode": "change_streams_update_full",
-    "snapshot.mode": "no_data",
+    "snapshot.mode": "initial",
     "transforms": "outbox",
     "transforms.outbox.type": "io.debezium.connector.mongodb.transforms.outbox.MongoEventRouter",
     "transforms.outbox.collection.field.event.id": "event_id",
