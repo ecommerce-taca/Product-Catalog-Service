@@ -534,6 +534,102 @@ describe('SkuService', () => {
         service.updateProductSkus(mockProductId, mockShopId, invalidDefDto),
       ).rejects.toThrow(BadRequestException);
     });
+
+    it('BUG-060: should include omitted SKUs transitioned to INACTIVE in product.skus_updated payload.skus[]', async () => {
+      const mockProduct = createMockProduct({ version: BigInt(2) });
+      mockProductRepo.findById.mockResolvedValue(mockProduct);
+      mockProductRepo.atomicCasUpdate.mockResolvedValue(createMockProduct({ version: BigInt(3) }));
+
+      const keptSku = createMockSku({
+        _id: '01950000-0000-7000-8000-000000000101',
+        seller_sku: 'TEE-BLK-M',
+        variant_key: 'color=black|size=M',
+        attributes: { color: 'black', size: 'M' },
+        status: SkuStatus.ACTIVE,
+      });
+      const omittedActiveSku = createMockSku({
+        _id: '01950000-0000-7000-8000-000000000102',
+        seller_sku: 'TEE-WHT-L',
+        variant_key: 'color=white|size=L',
+        attributes: { color: 'white', size: 'L' },
+        status: SkuStatus.ACTIVE,
+      });
+      const omittedArchivedSku = createMockSku({
+        _id: '01950000-0000-7000-8000-000000000103',
+        seller_sku: 'TEE-OLD-S',
+        variant_key: 'color=old|size=S',
+        attributes: { color: 'old', size: 'S' },
+        status: SkuStatus.ARCHIVED,
+      });
+
+      mockSkuRepo.findByProductId.mockResolvedValue([
+        keptSku,
+        omittedActiveSku,
+        omittedArchivedSku,
+      ]);
+
+      const dto: UpdateProductSkusDto = {
+        version: 2,
+        attribute_definitions: [
+          {
+            key: 'color',
+            label: 'Color',
+            type: AttributeType.ENUM,
+            is_variant_dimension: true,
+            allowed_values: ['black', 'white'],
+          },
+          {
+            key: 'size',
+            label: 'Size',
+            type: AttributeType.ENUM,
+            is_variant_dimension: true,
+            allowed_values: ['M', 'L'],
+          },
+        ],
+        skus: [
+          {
+            sku_id: keptSku._id,
+            seller_sku: 'TEE-BLK-M',
+            attributes: { color: 'black', size: 'M' },
+            price_override: 250000,
+          },
+        ],
+      };
+
+      const result = await service.updateProductSkus(mockProductId, mockShopId, dto);
+
+      // HTTP response keeps active/submitted SKUs
+      expect(result).toHaveLength(1);
+      expect(result[0].sku_id).toBe(keptSku._id);
+
+      // Omitted active SKU is saved as INACTIVE; archived SKU stays ARCHIVED
+      expect(omittedActiveSku.status).toBe(SkuStatus.INACTIVE);
+      expect(omittedActiveSku.save).toHaveBeenCalledWith({ session: mockSession });
+      expect(omittedArchivedSku.status).toBe(SkuStatus.ARCHIVED);
+      expect(omittedArchivedSku.save).not.toHaveBeenCalled();
+
+      // Outbox event payload.skus[] must include both processed SKUs and deactivated INACTIVE SKUs
+      const saveEventCall = mockOutboxRepo.saveEvent.mock.calls[0][0] as {
+        event_type: string;
+        payload: { skus: Array<{ sku_id: string; status: SkuStatus; seller_sku: string }> };
+      };
+      expect(saveEventCall.event_type).toBe('product.skus_updated');
+      expect(saveEventCall.payload.skus).toHaveLength(2);
+      expect(saveEventCall.payload.skus).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            sku_id: keptSku._id,
+            seller_sku: 'TEE-BLK-M',
+            status: SkuStatus.ACTIVE,
+          }),
+          expect.objectContaining({
+            sku_id: omittedActiveSku._id,
+            seller_sku: 'TEE-WHT-L',
+            status: SkuStatus.INACTIVE,
+          }),
+        ]),
+      );
+    });
   });
 
   describe('getSkusByProductId', () => {

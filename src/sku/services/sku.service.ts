@@ -245,11 +245,30 @@ export class SkuService {
       // 10. Atomic SKUs update
       const newSkuIds = new Set(processedSkus.map((s) => s.sku_id));
       const omittedSkus = existingSkus.filter((s) => !newSkuIds.has(s._id));
+      const deactivatedSkus: typeof processedSkus = [];
 
       for (const omitted of omittedSkus) {
         if (omitted.status !== SkuStatus.ARCHIVED) {
           omitted.status = SkuStatus.INACTIVE;
           await omitted.save({ session });
+          deactivatedSkus.push({
+            sku_id: omitted._id,
+            product_id: omitted.product_id,
+            shop_id: omitted.shop_id,
+            seller_sku: omitted.seller_sku,
+            attributes: omitted.attributes || {},
+            variant_key: omitted.variant_key || '',
+            price_override:
+              omitted.price_override !== null && omitted.price_override !== undefined
+                ? BigInt(omitted.price_override)
+                : null,
+            status: SkuStatus.INACTIVE,
+            media_ids: omitted.media_ids || [],
+            version:
+              omitted.version !== null && omitted.version !== undefined
+                ? BigInt(omitted.version)
+                : BigInt(1),
+          });
         }
       }
 
@@ -317,7 +336,7 @@ export class SkuService {
             product_id: productId,
             shop_id: actorShopId,
             version: updatedProduct.version,
-            skus: processedSkus,
+            skus: [...processedSkus, ...deactivatedSkus],
           },
           occurred_at: new Date(),
           topic: 'product.events.v1',
