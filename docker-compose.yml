@@ -207,12 +207,33 @@ services:
     depends_on:
       mongodb:
         condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -sf http://localhost:8083/connectors >/dev/null || exit 1']
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
     networks:
       - default
       - auth_user_net
-    profiles:
-      - cdc
-      - full
+
+  kafka-connect-init:
+    image: quay.io/debezium/connect:2.7.3.Final
+    container_name: product-catalog-kafka-connect-init
+    restart: 'no'
+    depends_on:
+      kafka-connect:
+        condition: service_healthy
+    environment:
+      - KAFKA_CONNECT_URL=http://kafka-connect:8083
+      - CONNECTOR_CONFIG_PATH=/config/outbox-connector.local.json
+    volumes:
+      - ./deploy/debezium/outbox-connector.local.json:/config/outbox-connector.local.json:ro
+      - ./scripts/register-outbox-connector.py:/scripts/register-outbox-connector.py:ro
+    entrypoint: ['python3', '/scripts/register-outbox-connector.py']
+    networks:
+      - default
+      - auth_user_net
 
 volumes:
   mongo_data:
