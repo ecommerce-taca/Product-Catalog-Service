@@ -163,7 +163,9 @@ export class KafkaConsumerService implements OnApplicationBootstrap, OnModuleDes
         topic === TOPIC_INVENTORY_EVENTS &&
         header('event_type') === EVENT_INVENTORY_STOCK_SNAPSHOT_UPDATED &&
         header('event_id') &&
-        parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) &&
+        parsed !== null &&
+        typeof parsed === 'object' &&
+        !Array.isArray(parsed) &&
         !('event_type' in parsed)
       ) {
         const payload = parsed as Record<string, unknown>;

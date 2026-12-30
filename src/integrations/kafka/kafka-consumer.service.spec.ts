@@ -71,7 +71,10 @@ describe('KafkaConsumerService', () => {
     };
     const input = message(JSON.stringify(envelope));
     input.topic = 'inventory.events.v1';
-    input.message.headers = { event_id: Buffer.from('event-2'), event_type: Buffer.from(envelope.event_type) };
+    input.message.headers = {
+      event_id: Buffer.from('event-2'),
+      event_type: Buffer.from(envelope.event_type),
+    };
     await service.handleMessage(input);
     expect(dispatch).toHaveBeenCalledWith(envelope);
   });
