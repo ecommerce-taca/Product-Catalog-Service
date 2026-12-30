@@ -473,20 +473,20 @@ describe('CatalogQueryService', () => {
       it('should display STALE when stale threshold is enabled and projection is older than 60 seconds', async () => {
         process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS = '60';
         try {
-        mockProductRepository.find.mockResolvedValue([sampleProduct]);
-        mockProductRepository.count.mockResolvedValue(1);
-        mockShopSnapshotRepository.findByShopId.mockResolvedValue(null);
-        mockCategoryService.resolveEffectiveTaxRate.mockResolvedValue(null);
-        mockMediaRepository.findByProductId.mockResolvedValue([]);
-        mockInventoryProjectionRepository.findByProductId.mockResolvedValue([
-          {
-            ...sampleProjection,
-            as_of: new Date(Date.now() - 120000), // 2 minutes ago
-          },
-        ]);
+          mockProductRepository.find.mockResolvedValue([sampleProduct]);
+          mockProductRepository.count.mockResolvedValue(1);
+          mockShopSnapshotRepository.findByShopId.mockResolvedValue(null);
+          mockCategoryService.resolveEffectiveTaxRate.mockResolvedValue(null);
+          mockMediaRepository.findByProductId.mockResolvedValue([]);
+          mockInventoryProjectionRepository.findByProductId.mockResolvedValue([
+            {
+              ...sampleProjection,
+              as_of: new Date(Date.now() - 120000), // 2 minutes ago
+            },
+          ]);
 
-        const result = await service.listProducts({});
-        expect(result.data[0].stock_display.status).toBe('STALE');
+          const result = await service.listProducts({});
+          expect(result.data[0].stock_display.status).toBe('STALE');
         } finally {
           delete process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
         }
@@ -564,23 +564,23 @@ describe('CatalogQueryService', () => {
     it('should mark SKU stock_display status as STALE when stale threshold is enabled and projection is older than 60s (SF-02)', async () => {
       process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS = '60';
       try {
-      mockProductRepository.findById.mockResolvedValue(sampleProduct);
-      mockShopSnapshotRepository.findByShopId.mockResolvedValue(sampleShop);
-      mockCategoryService.resolveEffectiveTaxRate.mockResolvedValue(1000);
-      mockAttributeDefinitionRepository.findByScope.mockResolvedValue([]);
-      mockMediaRepository.findByProductId.mockResolvedValue([]);
-      mockSkuRepository.findByProductId.mockResolvedValue([sampleSku]);
-      mockInventoryProjectionRepository.findByProductId.mockResolvedValue([
-        {
-          ...sampleProjection,
-          stock_status: 'IN_STOCK',
-          as_of: new Date(Date.now() - 65000), // 65 seconds ago (> 60s)
-        },
-      ]);
+        mockProductRepository.findById.mockResolvedValue(sampleProduct);
+        mockShopSnapshotRepository.findByShopId.mockResolvedValue(sampleShop);
+        mockCategoryService.resolveEffectiveTaxRate.mockResolvedValue(1000);
+        mockAttributeDefinitionRepository.findByScope.mockResolvedValue([]);
+        mockMediaRepository.findByProductId.mockResolvedValue([]);
+        mockSkuRepository.findByProductId.mockResolvedValue([sampleSku]);
+        mockInventoryProjectionRepository.findByProductId.mockResolvedValue([
+          {
+            ...sampleProjection,
+            stock_status: 'IN_STOCK',
+            as_of: new Date(Date.now() - 65000), // 65 seconds ago (> 60s)
+          },
+        ]);
 
-      const result = await service.getProductDetail('prod-01');
+        const result = await service.getProductDetail('prod-01');
 
-      expect(result.skus[0].stock_display.status).toBe('STALE');
+        expect(result.skus[0].stock_display.status).toBe('STALE');
       } finally {
         delete process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
       }

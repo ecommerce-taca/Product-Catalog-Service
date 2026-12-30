@@ -578,7 +578,8 @@ export class CatalogQueryService {
               if (!latestAsOf || asOfDate.toISOString() > latestAsOf) {
                 latestAsOf = asOfDate.toISOString();
               }
-              const listStaleAfterMs = Number(process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS ?? 0) * 1000;
+              const listStaleAfterMs =
+                Number(process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS ?? 0) * 1000;
               if (listStaleAfterMs > 0 && now - asOfDate.getTime() > listStaleAfterMs) {
                 hasStale = true;
               }
