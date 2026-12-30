@@ -327,10 +327,11 @@ export class CatalogQueryService {
       if (projection) {
         let status = projection.stock_status;
         const asOfDate = projection.as_of ? new Date(projection.as_of) : null;
+        const staleAfterMs = Number(process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS ?? 0) * 1000;
         if (
           projection.stock_status === 'STALE' ||
           (projection as any).status === 'STALE' ||
-          (asOfDate && Date.now() - asOfDate.getTime() > 60000)
+          (staleAfterMs > 0 && asOfDate && Date.now() - asOfDate.getTime() > staleAfterMs)
         ) {
           status = 'STALE' as any;
         }
@@ -577,7 +578,8 @@ export class CatalogQueryService {
               if (!latestAsOf || asOfDate.toISOString() > latestAsOf) {
                 latestAsOf = asOfDate.toISOString();
               }
-              if (now - asOfDate.getTime() > 60000) {
+              const listStaleAfterMs = Number(process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS ?? 0) * 1000;
+              if (listStaleAfterMs > 0 && now - asOfDate.getTime() > listStaleAfterMs) {
                 hasStale = true;
               }
             }
