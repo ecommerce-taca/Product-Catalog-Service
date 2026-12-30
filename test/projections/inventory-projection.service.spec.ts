@@ -171,12 +171,20 @@ describe('InventoryProjectionService', () => {
       }
     });
 
-    it('should map status to STALE if snapshot as_of is older than 60 seconds', () => {
+    it('should map status to STALE only when INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS is enabled', () => {
       const now = new Date('2026-09-26T12:05:00Z');
       const staleAsOf = new Date('2026-09-26T12:03:50Z'); // 70 seconds ago
 
-      expect(service.isStale(staleAsOf, now)).toBe(true);
-      expect(service.determineStockStatus(10, staleAsOf, now)).toBe(InventoryStockStatus.STALE);
+      expect(service.isStale(staleAsOf, now)).toBe(false);
+      expect(service.determineStockStatus(10, staleAsOf, now)).toBe(InventoryStockStatus.IN_STOCK);
+
+      process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS = '60';
+      try {
+        expect(service.isStale(staleAsOf, now)).toBe(true);
+        expect(service.determineStockStatus(10, staleAsOf, now)).toBe(InventoryStockStatus.STALE);
+      } finally {
+        delete process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
+      }
     });
 
     it('should NOT decrement or reserve stock - Product Catalog is strictly read-only projection', async () => {
@@ -353,13 +361,20 @@ describe('InventoryProjectionService', () => {
   describe('resolveStockStatus', () => {
     const fixedNow = new Date('2026-09-26T12:00:00Z');
 
-    it('should return STALE if projection as_of is older than 60 seconds', () => {
+    it('should return STALE if INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS is set and as_of exceeds it', () => {
       const staleDoc = createMockProjectionDoc({
         as_of: new Date('2026-09-26T11:58:00Z'), // 120s ago
         available_qty_snapshot: BigInt(20),
       });
 
-      expect(service.resolveStockStatus(staleDoc, fixedNow)).toBe(InventoryStockStatus.STALE);
+      expect(service.resolveStockStatus(staleDoc, fixedNow)).toBe(InventoryStockStatus.IN_STOCK);
+
+      process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS = '60';
+      try {
+        expect(service.resolveStockStatus(staleDoc, fixedNow)).toBe(InventoryStockStatus.STALE);
+      } finally {
+        delete process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
+      }
     });
 
     it('should return OUT_OF_STOCK if fresh and available_qty is 0', () => {

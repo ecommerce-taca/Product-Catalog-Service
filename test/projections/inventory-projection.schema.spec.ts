@@ -12,7 +12,7 @@ describe('InventoryProjectionSchema', () => {
 
   it('should define domain constants correctly', () => {
     expect(LOW_STOCK_THRESHOLD).toBe(5);
-    expect(INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS).toBe(60);
+    expect(INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS).toBe(0);
   });
 
   it('should have required schema paths', () => {

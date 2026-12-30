@@ -13,7 +13,16 @@ export enum InventoryStockStatus {
 }
 
 export const LOW_STOCK_THRESHOLD = 5;
-export const INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS = 60;
+export const INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS = 0;
+
+export function getInventorySnapshotStaleAfterSeconds(): number {
+  const raw = process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
+  if (raw === undefined || raw === '') {
+    return INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
+  }
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
 
 @Schema({
   collection: 'inventory_projections',

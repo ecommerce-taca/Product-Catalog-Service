@@ -3,7 +3,7 @@ import {
   InventoryProjection,
   InventoryProjectionDocument,
   InventoryStockStatus,
-  INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS,
+  getInventorySnapshotStaleAfterSeconds,
   LOW_STOCK_THRESHOLD,
 } from '../../database/schemas/inventory-projection.schema';
 import {
@@ -114,8 +114,12 @@ export class InventoryProjectionService {
   }
 
   isStale(asOf: Date, now: Date = new Date()): boolean {
+    const staleAfterSeconds = getInventorySnapshotStaleAfterSeconds();
+    if (staleAfterSeconds <= 0) {
+      return false;
+    }
     const diffSeconds = (now.getTime() - asOf.getTime()) / 1000;
-    return diffSeconds > INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
+    return diffSeconds > staleAfterSeconds;
   }
 
   resolveStockStatus(
