@@ -2,7 +2,12 @@ import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@ne
 import { Consumer, EachMessagePayload, Kafka, logLevel } from 'kafkajs';
 import { KafkaEventDispatcher } from './kafka-event-dispatcher.service';
 import { KafkaEventEnvelope } from './kafka-event.interface';
-import { TOPIC_INVENTORY_EVENTS, TOPIC_RATING_EVENTS, TOPIC_SHOP_EVENTS } from './kafka.constants';
+import {
+  EVENT_INVENTORY_STOCK_SNAPSHOT_UPDATED,
+  TOPIC_INVENTORY_EVENTS,
+  TOPIC_RATING_EVENTS,
+  TOPIC_SHOP_EVENTS,
+} from './kafka.constants';
 
 /** Topic mà Product Catalog consume để dựng projection (shop snapshot, stock, rating summary). */
 export const CONSUMED_TOPICS = [TOPIC_SHOP_EVENTS, TOPIC_INVENTORY_EVENTS, TOPIC_RATING_EVENTS];
@@ -147,7 +152,34 @@ export class KafkaConsumerService implements OnApplicationBootstrap, OnModuleDes
     }
     let event: KafkaEventEnvelope;
     try {
-      event = JSON.parse(raw) as KafkaEventEnvelope;
+      const parsed: unknown = JSON.parse(raw);
+      const header = (name: string): string | undefined => {
+        const value = message.headers?.[name];
+        const first = Array.isArray(value) ? value[0] : value;
+        return first?.toString();
+      };
+      // Inventory publishes the snapshot as the value and event metadata as headers.
+      if (
+        topic === TOPIC_INVENTORY_EVENTS &&
+        header('event_type') === EVENT_INVENTORY_STOCK_SNAPSHOT_UPDATED &&
+        header('event_id') &&
+        parsed !== null &&
+        typeof parsed === 'object' &&
+        !Array.isArray(parsed) &&
+        !('event_type' in parsed)
+      ) {
+        const payload = parsed as Record<string, unknown>;
+        event = {
+          event_id: header('event_id')!,
+          event_type: EVENT_INVENTORY_STOCK_SNAPSHOT_UPDATED,
+          occurred_at: typeof payload.as_of === 'string' ? payload.as_of : '',
+          aggregate_type: 'INVENTORY_ITEM',
+          aggregate_id: typeof payload.sku_id === 'string' ? payload.sku_id : '',
+          payload,
+        };
+      } else {
+        event = parsed as KafkaEventEnvelope;
+      }
     } catch {
       this.logger.warn(
         `Skip non-JSON message topic=${topic} partition=${partition} offset=${message.offset}`,

@@ -35,6 +35,50 @@ describe('KafkaConsumerService', () => {
     expect(dispatch).toHaveBeenCalledWith(envelope);
   });
 
+  it('dispatches Inventory snapshots with metadata in Kafka headers', async () => {
+    const payload = {
+      sku_id: '01900000-0000-7000-8000-000000000001',
+      product_id: '01900000-0000-7000-8000-000000000002',
+      available_qty: 12,
+      source_version: 3,
+      as_of: '2026-12-30T08:00:00Z',
+    };
+    const input = message(JSON.stringify(payload));
+    input.topic = 'inventory.events.v1';
+    input.message.headers = {
+      event_id: Buffer.from('event-1'),
+      event_type: Buffer.from('inventory.stock_snapshot.updated'),
+    };
+    await service.handleMessage(input);
+    expect(dispatch).toHaveBeenCalledWith({
+      event_id: 'event-1',
+      event_type: 'inventory.stock_snapshot.updated',
+      aggregate_type: 'INVENTORY_ITEM',
+      aggregate_id: payload.sku_id,
+      occurred_at: payload.as_of,
+      payload,
+    });
+  });
+
+  it('preserves an inventory envelope even when headers are present', async () => {
+    const envelope = {
+      event_id: 'event-2',
+      event_type: 'inventory.stock_snapshot.updated',
+      occurred_at: '2026-12-30T08:00:00Z',
+      aggregate_type: 'INVENTORY_ITEM',
+      aggregate_id: 'sku-1',
+      payload: { sku_id: 'sku-1' },
+    };
+    const input = message(JSON.stringify(envelope));
+    input.topic = 'inventory.events.v1';
+    input.message.headers = {
+      event_id: Buffer.from('event-2'),
+      event_type: Buffer.from(envelope.event_type),
+    };
+    await service.handleMessage(input);
+    expect(dispatch).toHaveBeenCalledWith(envelope);
+  });
+
   it('skips non-JSON, empty and incomplete messages without throwing', async () => {
     await service.handleMessage(message('not json'));
     await service.handleMessage(message(null));
