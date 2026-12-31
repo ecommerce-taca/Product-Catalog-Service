@@ -27,6 +27,24 @@ import { S3StorageService } from '../../src/integrations/storage/s3-storage.serv
 
 // --- In-Memory Repository Harness for Catalog Query Integration ---
 
+function getFieldByPath(item: any, path: string): any {
+  return path.split('.').reduce((acc, part) => (acc == null ? undefined : acc[part]), item);
+}
+
+function isNumericValue(v: unknown): v is number | bigint {
+  return (typeof v === 'number' && !Number.isNaN(v)) || typeof v === 'bigint';
+}
+
+function matchesNumericComparison(actual: unknown, condition: any): boolean {
+  if (!isNumericValue(actual)) return false;
+  const num = Number(actual);
+  if (condition.$gt !== undefined && num <= Number(condition.$gt)) return false;
+  if (condition.$gte !== undefined && num < Number(condition.$gte)) return false;
+  if (condition.$lt !== undefined && num >= Number(condition.$lt)) return false;
+  if (condition.$lte !== undefined && num > Number(condition.$lte)) return false;
+  return true;
+}
+
 function matchesProductFilter(item: any, filter: any): boolean {
   if (!filter) return true;
   for (const [key, val] of Object.entries(filter)) {
@@ -44,15 +62,27 @@ function matchesProductFilter(item: any, filter: any): boolean {
       if (val !== null && item.archived_at !== val) return false;
     } else if (key === 'shop_id') {
       if (item.shop_id !== val) return false;
-    } else if (key === 'price_summary.sale_price') {
-      const price = Number(item.price_summary?.sale_price ?? 0);
-      const condition = val as any;
-      if (condition.$gte !== undefined && price < Number(condition.$gte)) return false;
-      if (condition.$lte !== undefined && price > Number(condition.$lte)) return false;
+    } else if (key === 'price_summary.sale_price' || key === 'price_summary.base_price') {
+      const actual = getFieldByPath(item, key);
+      if (!matchesNumericComparison(actual, val as any)) return false;
     } else if (key === '$or') {
       const orConditions = val as any[];
       const orMatched = orConditions.some((cond) => matchesProductFilter(item, cond));
       if (!orMatched) return false;
+    } else if (key === '$and') {
+      const andConditions = val as any[];
+      const andMatched = andConditions.every((cond) => matchesProductFilter(item, cond));
+      if (!andMatched) return false;
+    } else if (key === '$expr') {
+      const expr = val as Record<string, any>;
+      if (expr.$lt) {
+        const [lhsExpr, rhsExpr] = expr.$lt as [string, string];
+        const lhs = lhsExpr.startsWith('$') ? getFieldByPath(item, lhsExpr.slice(1)) : lhsExpr;
+        const rhs = rhsExpr.startsWith('$') ? getFieldByPath(item, rhsExpr.slice(1)) : rhsExpr;
+        if (!isNumericValue(lhs) || !isNumericValue(rhs) || !(Number(lhs) < Number(rhs))) {
+          return false;
+        }
+      }
     } else if (key === 'primary_category_id') {
       if (item.primary_category_id !== val) return false;
     }
@@ -893,25 +923,45 @@ describe('Catalog Query & Batch Hydration Integration Spec [TEST-B08]', () => {
       expect(pdp.media[1].media_id).toBe('media-02');
     });
 
-    it('should reflect STALE stock_display status on SKU when as_of is older than 60s (SF-02)', async () => {
-      inMemoryInventoryProjectionRepo.set([
-        {
-          _id: '01912f80-0000-7000-8000-000000000099',
-          sku_id: 'sku-01',
-          product_id: activeProduct1._id,
-          available_qty_snapshot: BigInt(10),
-          stock_status: InventoryStockStatus.IN_STOCK,
-          as_of: new Date(Date.now() - 70000), // 70s ago (> 60s)
-        },
-      ]);
+    it('should reflect STALE stock_display status on SKU only when stale threshold is enabled and as_of is older than 60s (SF-02)', async () => {
+      const prevStaleThreshold = process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
+      delete process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
+      try {
+        inMemoryInventoryProjectionRepo.set([
+          {
+            _id: '01912f80-0000-7000-8000-000000000099',
+            sku_id: 'sku-01',
+            product_id: activeProduct1._id,
+            available_qty_snapshot: BigInt(10),
+            stock_status: InventoryStockStatus.IN_STOCK,
+            as_of: new Date(Date.now() - 70000), // 70s ago (> 60s)
+          },
+        ]);
 
-      const res = await request(app.getHttpServer())
-        .get(`/products/${activeProduct1._id}`)
-        .expect(200);
+        // Default disabled (commit 86f4d42): stays IN_STOCK
+        const defaultRes = await request(app.getHttpServer())
+          .get(`/products/${activeProduct1._id}`)
+          .expect(200);
+        const defaultSku = defaultRes.body.data.skus.find((s: any) => s.sku_id === 'sku-01');
+        expect(defaultSku).toBeDefined();
+        expect(defaultSku.stock_display.status).toBe('IN_STOCK');
 
-      const sku = res.body.data.skus.find((s: any) => s.sku_id === 'sku-01');
-      expect(sku).toBeDefined();
-      expect(sku.stock_display.status).toBe('STALE');
+        // Enabled threshold (60s): flips to STALE
+        process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS = '60';
+        const res = await request(app.getHttpServer())
+          .get(`/products/${activeProduct1._id}`)
+          .expect(200);
+
+        const sku = res.body.data.skus.find((s: any) => s.sku_id === 'sku-01');
+        expect(sku).toBeDefined();
+        expect(sku.stock_display.status).toBe('STALE');
+      } finally {
+        if (prevStaleThreshold === undefined) {
+          delete process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
+        } else {
+          process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS = prevStaleThreshold;
+        }
+      }
     });
   });
 
@@ -986,22 +1036,41 @@ describe('Catalog Query & Batch Hydration Integration Spec [TEST-B08]', () => {
       expect(card1.stock_display.status).toBe('OUT_OF_STOCK');
     });
 
-    it('should return STALE when as_of is older than 60 seconds or status is STALE', async () => {
-      const staleDate = new Date(Date.now() - 120000); // 2 minutes ago
-      inMemoryInventoryProjectionRepo.set([
-        {
-          sku_id: 'sku-01',
-          product_id: activeProduct1._id,
-          stock_status: InventoryStockStatus.IN_STOCK,
-          available_qty_snapshot: BigInt(50),
-          as_of: staleDate,
-        },
-      ]);
+    it('should return STALE when stale threshold is enabled and as_of is older than 60 seconds or status is STALE', async () => {
+      const prevStaleThreshold = process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
+      delete process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
+      try {
+        const staleDate = new Date(Date.now() - 120000); // 2 minutes ago
+        inMemoryInventoryProjectionRepo.set([
+          {
+            sku_id: 'sku-01',
+            product_id: activeProduct1._id,
+            stock_status: InventoryStockStatus.IN_STOCK,
+            available_qty_snapshot: BigInt(50),
+            as_of: staleDate,
+          },
+        ]);
 
-      const res = await request(app.getHttpServer()).get('/products').expect(200);
+        // Default disabled (commit 86f4d42): stays IN_STOCK
+        const defaultRes = await request(app.getHttpServer()).get('/products').expect(200);
+        const defaultCard1 = defaultRes.body.data.find(
+          (p: any) => p.product_id === activeProduct1._id,
+        );
+        expect(defaultCard1.stock_display.status).toBe('IN_STOCK');
 
-      const card1 = res.body.data.find((p: any) => p.product_id === activeProduct1._id);
-      expect(card1.stock_display.status).toBe('STALE');
+        // Enabled threshold (60s): flips to STALE
+        process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS = '60';
+        const res = await request(app.getHttpServer()).get('/products').expect(200);
+
+        const card1 = res.body.data.find((p: any) => p.product_id === activeProduct1._id);
+        expect(card1.stock_display.status).toBe('STALE');
+      } finally {
+        if (prevStaleThreshold === undefined) {
+          delete process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS;
+        } else {
+          process.env.INVENTORY_SNAPSHOT_STALE_AFTER_SECONDS = prevStaleThreshold;
+        }
+      }
     });
   });
 
@@ -1117,6 +1186,259 @@ describe('Catalog Query & Batch Hydration Integration Spec [TEST-B08]', () => {
 
       expect(res.body.data.tax_rate_bps).toBe(1000);
       expect(mockCategoryService.resolveEffectiveTaxRate).toHaveBeenCalledWith(categoryChild);
+    });
+  });
+
+  // =========================================================================
+  // Discounted Products Filter (discounted_only)
+  // =========================================================================
+  describe('GET /products?discounted_only - Deals Filter', () => {
+    const seedMixedDiscountCatalog = () => {
+      inMemoryProductRepo.clear();
+      // 25 newest ACTIVE products that are NOT discounted (sale_price === base_price)
+      for (let i = 1; i <= 25; i++) {
+        const day = String(i).padStart(2, '0');
+        inMemoryProductRepo.set({
+          _id: `01912f40-0000-7000-8000-0000000000${day}`,
+          shop_id: shopA,
+          title: `Regular product ${i}`,
+          slug: `regular-product-${i}`,
+          status: ProductStatus.ACTIVE,
+          primary_category_id: categoryElectronics,
+          price_summary: {
+            base_price: BigInt(500000),
+            sale_price: BigInt(500000),
+            currency: 'VND',
+          },
+          archived_at: null,
+          created_at: new Date(`2026-10-${day}T10:00:00Z`),
+          updated_at: new Date(`2026-10-${day}T10:00:00Z`),
+        });
+      }
+
+      // 3 older ACTIVE discounted products (outside top 24 newest!)
+      inMemoryProductRepo.set(activeProduct1); // Sep 01, shopA, electronics, 1500k -> 1250k
+      inMemoryProductRepo.set(activeProduct2); // Sep 05, shopA, electronics, 800k -> 650k
+      inMemoryProductRepo.set(activeProduct3); // Sep 10, shopB, fashion, 350k -> 299k
+
+      // Edge-case products that MUST be excluded when discounted_only=true
+      inMemoryProductRepo.set({
+        _id: '01912f41-0000-7000-8000-000000000001',
+        shop_id: shopA,
+        title: 'Equal price product',
+        slug: 'equal-price-product',
+        status: ProductStatus.ACTIVE,
+        primary_category_id: categoryElectronics,
+        price_summary: { base_price: BigInt(400000), sale_price: BigInt(400000), currency: 'VND' },
+        archived_at: null,
+        created_at: new Date('2026-11-01T10:00:00Z'),
+      });
+      inMemoryProductRepo.set({
+        _id: '01912f41-0000-7000-8000-000000000002',
+        shop_id: shopA,
+        title: 'Markup product (sale > base)',
+        slug: 'markup-product',
+        status: ProductStatus.ACTIVE,
+        primary_category_id: categoryElectronics,
+        price_summary: { base_price: BigInt(300000), sale_price: BigInt(350000), currency: 'VND' },
+        archived_at: null,
+        created_at: new Date('2026-11-02T10:00:00Z'),
+      });
+      inMemoryProductRepo.set({
+        _id: '01912f41-0000-7000-8000-000000000003',
+        shop_id: shopA,
+        title: 'Null price_summary product',
+        slug: 'null-price-summary',
+        status: ProductStatus.ACTIVE,
+        primary_category_id: categoryElectronics,
+        price_summary: null,
+        archived_at: null,
+        created_at: new Date('2026-11-03T10:00:00Z'),
+      });
+      inMemoryProductRepo.set({
+        _id: '01912f41-0000-7000-8000-000000000004',
+        shop_id: shopA,
+        title: 'Zero sale_price product',
+        slug: 'zero-sale-price',
+        status: ProductStatus.ACTIVE,
+        primary_category_id: categoryElectronics,
+        price_summary: { base_price: BigInt(500000), sale_price: BigInt(0), currency: 'VND' },
+        archived_at: null,
+        created_at: new Date('2026-11-04T10:00:00Z'),
+      });
+      inMemoryProductRepo.set({
+        _id: '01912f41-0000-7000-8000-000000000005',
+        shop_id: shopA,
+        title: 'Missing sale_price product',
+        slug: 'missing-sale-price',
+        status: ProductStatus.ACTIVE,
+        primary_category_id: categoryElectronics,
+        price_summary: { base_price: BigInt(500000), sale_price: null, currency: 'VND' },
+        archived_at: null,
+        created_at: new Date('2026-11-05T10:00:00Z'),
+      });
+      inMemoryProductRepo.set({
+        _id: '01912f41-0000-7000-8000-000000000006',
+        shop_id: shopA,
+        title: 'DRAFT discounted product',
+        slug: 'draft-discounted',
+        status: ProductStatus.DRAFT,
+        primary_category_id: categoryElectronics,
+        price_summary: { base_price: BigInt(500000), sale_price: BigInt(300000), currency: 'VND' },
+        archived_at: null,
+        created_at: new Date('2026-11-06T10:00:00Z'),
+      });
+      inMemoryProductRepo.set({
+        _id: '01912f41-0000-7000-8000-000000000007',
+        shop_id: shopA,
+        title: 'BLOCKED discounted product',
+        slug: 'blocked-discounted',
+        status: ProductStatus.BLOCKED,
+        primary_category_id: categoryElectronics,
+        price_summary: { base_price: BigInt(500000), sale_price: BigInt(300000), currency: 'VND' },
+        archived_at: null,
+        created_at: new Date('2026-11-07T10:00:00Z'),
+      });
+      inMemoryProductRepo.set({
+        _id: '01912f41-0000-7000-8000-000000000008',
+        shop_id: shopA,
+        title: 'ARCHIVED discounted product',
+        slug: 'archived-discounted',
+        status: ProductStatus.ARCHIVED,
+        primary_category_id: categoryElectronics,
+        price_summary: { base_price: BigInt(500000), sale_price: BigInt(300000), currency: 'VND' },
+        archived_at: new Date('2026-11-08T10:00:00Z'),
+        created_at: new Date('2026-11-08T10:00:00Z'),
+      });
+    };
+
+    it('should find discounted products outside the 24 newest items and exclude non-discounted/invalid/non-active items', async () => {
+      seedMixedDiscountCatalog();
+
+      // Confirm old behavior: top 24 newest contain ZERO discounted products
+      const newestRes = await request(app.getHttpServer())
+        .get('/products?page=1&size=24&sort=newest')
+        .expect(200);
+      const newestDiscounted = newestRes.body.data.filter(
+        (p: any) => p.price.sale_price < p.price.base_price && p.price.sale_price > 0,
+      );
+      expect(newestDiscounted).toHaveLength(0);
+
+      // With discounted_only=true, backend finds all 3 valid discounted products across entire catalog
+      const res = await request(app.getHttpServer())
+        .get('/products?discounted_only=true&page=1&size=24')
+        .expect(200);
+
+      expect(res.body.meta.total).toBe(3);
+      expect(res.body.meta.total_pages).toBe(1);
+      expect(res.body.data).toHaveLength(3);
+      const ids = res.body.data.map((p: any) => p.product_id);
+      expect(ids).toEqual([activeProduct3._id, activeProduct2._id, activeProduct1._id]);
+    });
+
+    it('should keep existing listing behavior when discounted_only=false or omitted', async () => {
+      seedMixedDiscountCatalog();
+
+      const resOmitted = await request(app.getHttpServer())
+        .get('/products?page=1&size=100')
+        .expect(200);
+      const resFalse = await request(app.getHttpServer())
+        .get('/products?discounted_only=false&page=1&size=100')
+        .expect(200);
+
+      // 25 regular + 3 discounted + 5 active edge-case items = 33 active products
+      expect(resOmitted.body.meta.total).toBe(33);
+      expect(resFalse.body.meta.total).toBe(33);
+      expect(resFalse.body.data.map((p: any) => p.product_id)).toEqual(
+        resOmitted.body.data.map((p: any) => p.product_id),
+      );
+    });
+
+    it('should reject invalid discounted_only query values with 400 PRODUCT_INVALID_INPUT', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/products?discounted_only=abc')
+        .expect(400);
+
+      expect(res.body.error.code).toBe('PRODUCT_INVALID_INPUT');
+    });
+
+    it('should combine discounted_only=true with category_id (primary & secondary)', async () => {
+      seedMixedDiscountCatalog();
+      inMemoryProductCategoryRepo.set([
+        { product_id: activeProduct1._id, category_id: categoryFashion },
+      ]);
+
+      const res = await request(app.getHttpServer())
+        .get(`/products?discounted_only=true&category_id=${categoryFashion}`)
+        .expect(200);
+
+      expect(res.body.meta.total).toBe(2);
+      const ids = res.body.data.map((p: any) => p.product_id);
+      expect(ids).toContain(activeProduct3._id);
+      expect(ids).toContain(activeProduct1._id);
+      expect(ids).not.toContain(activeProduct2._id);
+    });
+
+    it('should combine discounted_only=true with shop_id and work on /shops/:shopId/products', async () => {
+      seedMixedDiscountCatalog();
+
+      const resList = await request(app.getHttpServer())
+        .get(`/products?discounted_only=true&shop_id=${shopA}`)
+        .expect(200);
+      expect(resList.body.meta.total).toBe(2);
+      expect(resList.body.data.every((p: any) => p.shop.shop_id === shopA)).toBe(true);
+
+      const resShop = await request(app.getHttpServer())
+        .get(`/shops/${shopB}/products?discounted_only=true`)
+        .expect(200);
+      expect(resShop.body.meta.total).toBe(1);
+      expect(resShop.body.data[0].product_id).toBe(activeProduct3._id);
+
+      await request(app.getHttpServer())
+        .get(`/shops/${shopSuspended}/products?discounted_only=true`)
+        .expect(403);
+    });
+
+    it('should combine discounted_only=true with min_price and max_price without overwriting filter', async () => {
+      seedMixedDiscountCatalog();
+
+      const res = await request(app.getHttpServer())
+        .get('/products?discounted_only=true&min_price=500000&max_price=1000000')
+        .expect(200);
+
+      expect(res.body.meta.total).toBe(1);
+      expect(res.body.data[0].product_id).toBe(activeProduct2._id);
+    });
+
+    it('should sort and paginate discounted products accurately with no duplicates or omissions', async () => {
+      seedMixedDiscountCatalog();
+
+      const page1 = await request(app.getHttpServer())
+        .get('/products?discounted_only=true&sort=price_asc&page=1&size=2')
+        .expect(200);
+      const page2 = await request(app.getHttpServer())
+        .get('/products?discounted_only=true&sort=price_asc&page=2&size=2')
+        .expect(200);
+
+      expect(page1.body.meta).toEqual(
+        expect.objectContaining({ page: 1, size: 2, total: 3, total_pages: 2 }),
+      );
+      expect(page2.body.meta).toEqual(
+        expect.objectContaining({ page: 2, size: 2, total: 3, total_pages: 2 }),
+      );
+
+      const allIds = [...page1.body.data, ...page2.body.data].map((p: any) => p.product_id);
+      expect(allIds).toEqual([activeProduct3._id, activeProduct2._id, activeProduct1._id]);
+      expect(new Set(allIds).size).toBe(3);
+
+      const descRes = await request(app.getHttpServer())
+        .get('/products?discounted_only=true&sort=price_desc&page=1&size=10')
+        .expect(200);
+      expect(descRes.body.data.map((p: any) => p.product_id)).toEqual([
+        activeProduct1._id,
+        activeProduct2._id,
+        activeProduct3._id,
+      ]);
     });
   });
 });

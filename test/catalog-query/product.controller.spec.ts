@@ -1,4 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { ProductController } from '../../src/catalog-query/controllers/product.controller';
 import { CatalogQueryService } from '../../src/catalog-query/services/catalog-query.service';
 import { QueryProductsDto } from '../../src/catalog-query/dto/query-products.dto';
@@ -70,6 +72,35 @@ describe('ProductController', () => {
       const result = await controller.listShopProducts('shop-1', query);
       expect(result).toBe(expected);
       expect(service.listShopProducts).toHaveBeenCalledWith('shop-1', query);
+    });
+  });
+
+  describe('QueryProductsDto.discounted_only transformation & validation', () => {
+    it('should transform "true" and "false" strings accurately without Boolean("false") bug', async () => {
+      const dtoTrue = plainToInstance(QueryProductsDto, { discounted_only: 'true' });
+      expect(dtoTrue.discounted_only).toBe(true);
+      expect(await validate(dtoTrue)).toHaveLength(0);
+
+      const dtoFalse = plainToInstance(QueryProductsDto, { discounted_only: 'false' });
+      expect(dtoFalse.discounted_only).toBe(false);
+      expect(await validate(dtoFalse)).toHaveLength(0);
+
+      const dtoUpper = plainToInstance(QueryProductsDto, { discounted_only: 'TRUE' });
+      expect(dtoUpper.discounted_only).toBe(true);
+      expect(await validate(dtoUpper)).toHaveLength(0);
+
+      const dtoOmitted = plainToInstance(QueryProductsDto, {});
+      expect(dtoOmitted.discounted_only).toBeUndefined();
+      expect(await validate(dtoOmitted)).toHaveLength(0);
+    });
+
+    it('should reject invalid discounted_only values', async () => {
+      for (const invalid of ['yes', '1', '', 'invalid', ['true', 'false']]) {
+        const dto = plainToInstance(QueryProductsDto, { discounted_only: invalid });
+        const errors = await validate(dto);
+        expect(errors.length).toBeGreaterThan(0);
+        expect(errors[0].property).toBe('discounted_only');
+      }
     });
   });
 });

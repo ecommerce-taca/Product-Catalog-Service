@@ -113,6 +113,13 @@ export class CatalogQueryService {
       });
     }
 
+    if (query.discounted_only !== undefined && typeof query.discounted_only !== 'boolean') {
+      throw new BadRequestException({
+        code: 'PRODUCT_INVALID_INPUT',
+        message: 'discounted_only phải là boolean (true hoặc false).',
+      });
+    }
+
     // 1. Batch Hydration via product_ids (Max 100 IDs)
     if (query.product_ids !== undefined) {
       const rawIds = query.product_ids
@@ -204,6 +211,19 @@ export class CatalogQueryService {
         priceFilter.$lte = BigInt(query.max_price);
       }
       filter['price_summary.sale_price'] = priceFilter;
+    }
+
+    if (query.discounted_only === true) {
+      filter.$and = [
+        ...(filter.$and ?? []),
+        {
+          'price_summary.base_price': { $gt: BigInt(0) },
+          'price_summary.sale_price': { $gt: BigInt(0) },
+          $expr: {
+            $lt: ['$price_summary.sale_price', '$price_summary.base_price'],
+          },
+        },
+      ];
     }
 
     let sortOption: Record<string, 1 | -1> = { created_at: -1 };
