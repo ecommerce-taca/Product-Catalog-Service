@@ -279,6 +279,141 @@ describe('CatalogQueryService', () => {
       );
     });
 
+    describe('discounted_only filter', () => {
+      it('should apply database-level discount filter before pagination when discounted_only=true', async () => {
+        mockProductRepository.find.mockResolvedValue([sampleProduct]);
+        mockProductRepository.count.mockResolvedValue(1);
+        mockShopSnapshotRepository.findByShopId.mockResolvedValue(sampleShop);
+        mockCategoryService.resolveEffectiveTaxRate.mockResolvedValue(1000);
+        mockMediaRepository.findByProductId.mockResolvedValue(sampleMedia);
+        mockInventoryProjectionRepository.findByProductId.mockResolvedValue([sampleProjection]);
+
+        const result = await service.listProducts({ discounted_only: true, page: 1, size: 24 });
+
+        const expectedDiscountClause = {
+          'price_summary.base_price': { $gt: BigInt(0) },
+          'price_summary.sale_price': { $gt: BigInt(0) },
+          $expr: {
+            $lt: ['$price_summary.sale_price', '$price_summary.base_price'],
+          },
+        };
+
+        expect(mockProductRepository.find).toHaveBeenCalledWith(
+          {
+            status: ProductStatus.ACTIVE,
+            archived_at: null,
+            $and: [expectedDiscountClause],
+          },
+          expect.objectContaining({ skip: 0, limit: 24, readPreference: 'primaryPreferred' }),
+        );
+        expect(mockProductRepository.count).toHaveBeenCalledWith({
+          status: ProductStatus.ACTIVE,
+          archived_at: null,
+          $and: [expectedDiscountClause],
+        });
+        expect(result.meta.total).toBe(1);
+        expect(result.meta.total_pages).toBe(1);
+      });
+
+      it('should not apply discount filter when discounted_only=false or undefined', async () => {
+        mockProductRepository.find.mockResolvedValue([]);
+        mockProductRepository.count.mockResolvedValue(0);
+
+        await service.listProducts({ discounted_only: false });
+        expect(mockProductRepository.find).toHaveBeenLastCalledWith(
+          {
+            status: ProductStatus.ACTIVE,
+            archived_at: null,
+          },
+          expect.any(Object),
+        );
+
+        await service.listProducts({});
+        expect(mockProductRepository.find).toHaveBeenLastCalledWith(
+          {
+            status: ProductStatus.ACTIVE,
+            archived_at: null,
+          },
+          expect.any(Object),
+        );
+      });
+
+      it('should combine discounted_only=true with shop_id, category_id, min_price, max_price, and sort without overwriting keys', async () => {
+        mockProductCategoryRepository.find.mockResolvedValue([{ product_id: 'prod-01' }]);
+        mockProductRepository.find.mockResolvedValue([]);
+        mockProductRepository.count.mockResolvedValue(0);
+
+        await service.listProducts({
+          discounted_only: true,
+          shop_id: 'shop-01',
+          category_id: 'cat-01',
+          min_price: 100000,
+          max_price: 300000,
+          sort: ProductSortOption.PRICE_ASC,
+          page: 2,
+          size: 12,
+        });
+
+        expect(mockProductRepository.find).toHaveBeenCalledWith(
+          {
+            status: ProductStatus.ACTIVE,
+            archived_at: null,
+            shop_id: 'shop-01',
+            $or: [{ primary_category_id: 'cat-01' }, { _id: { $in: ['prod-01'] } }],
+            'price_summary.sale_price': {
+              $gte: BigInt(100000),
+              $lte: BigInt(300000),
+            },
+            $and: [
+              {
+                'price_summary.base_price': { $gt: BigInt(0) },
+                'price_summary.sale_price': { $gt: BigInt(0) },
+                $expr: {
+                  $lt: ['$price_summary.sale_price', '$price_summary.base_price'],
+                },
+              },
+            ],
+          },
+          expect.objectContaining({
+            sort: { 'price_summary.sale_price': 1 },
+            skip: 12,
+            limit: 12,
+            readPreference: 'primaryPreferred',
+          }),
+        );
+      });
+
+      it('should throw 400 PRODUCT_INVALID_INPUT when discounted_only is not boolean', async () => {
+        await expect(
+          service.listProducts({ discounted_only: 'invalid' as unknown as boolean }),
+        ).rejects.toThrow(BadRequestException);
+      });
+
+      it('should pass discounted_only through listShopProducts', async () => {
+        mockShopSnapshotRepository.findByShopId.mockResolvedValue(sampleShop);
+        mockProductRepository.find.mockResolvedValue([]);
+        mockProductRepository.count.mockResolvedValue(0);
+
+        await service.listShopProducts('shop-01', { discounted_only: true });
+
+        expect(mockProductRepository.find).toHaveBeenCalledWith(
+          expect.objectContaining({
+            shop_id: 'shop-01',
+            $and: [
+              {
+                'price_summary.base_price': { $gt: BigInt(0) },
+                'price_summary.sale_price': { $gt: BigInt(0) },
+                $expr: {
+                  $lt: ['$price_summary.sale_price', '$price_summary.base_price'],
+                },
+              },
+            ],
+          }),
+          expect.any(Object),
+        );
+      });
+    });
+
     describe('batch hydration via product_ids (PC-API-009b)', () => {
       it('should hydrate requested product_ids, gracefully omit missing/inactive, and preserve order', async () => {
         const prodA = { ...sampleProduct, _id: 'id-a', title: 'Product A' };

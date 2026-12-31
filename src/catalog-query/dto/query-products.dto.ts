@@ -1,5 +1,5 @@
-import { IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
-import { Type } from 'class-transformer';
+import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
 
 export enum ProductSortOption {
   NEWEST = 'newest',
@@ -48,4 +48,19 @@ export class QueryProductsDto {
   @IsOptional()
   @IsString({ message: 'product_ids phải là chuỗi' })
   product_ids?: string;
+
+  @IsOptional()
+  @Transform(({ value, obj, key }) => {
+    const raw = obj && key in obj ? obj[key] : value;
+    if (raw === undefined) return undefined;
+    if (typeof raw === 'boolean') return raw;
+    if (typeof raw === 'string') {
+      const normalized = raw.trim().toLowerCase();
+      if (normalized === 'true') return true;
+      if (normalized === 'false') return false;
+    }
+    return raw;
+  })
+  @IsBoolean({ message: 'discounted_only phải là boolean (true hoặc false)' })
+  discounted_only?: boolean;
 }
